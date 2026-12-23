@@ -165,6 +165,77 @@ SELECT subject, reasoning, content FROM llm_calls WHERE agent = 'verifier' ORDER
 SELECT agent, COUNT(*) AS calls, SUM(cost_usd) AS cost FROM llm_calls WHERE run_id = ? GROUP BY agent;
 ```
 
+## Architecture
+
+How the parts work together. Each box is a folder under `src/` or a class in it.
+
+```mermaid
+flowchart TB
+    user(["snoop analyse --target ./code"])
+    env[".env"]
+    cli["SnoopCli<br/>reads the command line"]
+    config["AppConfig"]
+    command["AnalyseCommand<br/>wires and runs one analysis"]
+
+    subgraph pipe["pipeline/ and phases/ : a typed chain of phases, the output of one is the input of the next"]
+        direction LR
+        p1["1 Language<br/>detection"] --> p2["2 Entrypoint<br/>discovery"] --> p3["3 Context<br/>collection"] --> p4["4 Analyzer"]
+        p4 -. "each analysis<br/>when it is ready" .-> p5["5 Critic"]
+        p5 --> p6["6 Merger"] --> p7["7 Verifier"] --> p8["8 Report"]
+    end
+
+    subgraph code["what the phases know about the code"]
+        direction LR
+        workspace["workspace/<br/>loads the files,<br/>detects the languages"]
+        languages["languages/<br/>rules per language:<br/>entrypoints, dependencies, namespaces<br/>Go, Java, TypeScript, PHP"]
+    end
+
+    subgraph agents["agents/ : every answer is JSON, checked against a zod schema"]
+        direction LR
+        scouts["Scout agents<br/>phases 2 and 3"]
+        analyzer["AnalyzerAgent<br/>phase 4"]
+        critic["CriticAgent<br/>phase 5"]
+        verifier["VerifierAgent<br/>phase 7"]
+    end
+
+    pool["AgentPool<br/>limits how many agents run at once"]
+
+    subgraph llm["llm/ : everything behind the LlmClient interface"]
+        direction LR
+        retrying["RetryingLlmClient"] --> recording["RecordingLlmClient"] --> provider{"LLM_PROVIDER"}
+        provider --> openrouter["OpenRouterClient<br/>OpenRouter"]
+        provider --> bedrock["BedrockClient<br/>Amazon Bedrock"]
+    end
+
+    events(["RunEventBus"])
+    console["ConsoleProgressReporter<br/>live progress in the terminal"]
+    database[("SQLite<br/>runs, phase_runs,<br/>llm_calls, run_events")]
+    report["HTML report"]
+
+    user --> cli --> command
+    env --> config --> command
+    command --> pipe
+    pipe -- "phases 1, 2, 3 and 6" --> code
+    pipe -- "phases 2, 3, 4, 5 and 7" --> agents
+    pipe -- "phase 8" --> report
+    agents --> pool --> llm
+    pipe -- "input and output<br/>of every phase" --> database
+    llm -- "every request and response,<br/>with the thinking" --> database
+    pipe -- "progress" --> events
+    pool -- "agents running<br/>and waiting" --> events
+    events --> console
+    events -- "EventRecorder" --> database
+```
+
+- **The pipeline knows no phase and no model.** It runs phases in order, stores what goes in and
+  out of each, and publishes progress. `AnalysisPipelineFactory` is the one place that orders the phases.
+- **Phases own the flow, agents own the prompts.** A phase decides what is analyzed and what happens
+  when an agent fails; an agent turns one input into one validated JSON answer.
+- **Every model call takes the same road:** agent, `AgentPool` (the limit of agents running at once),
+  retries, recording, then the provider chosen with `LLM_PROVIDER`.
+- **Progress has one source.** Everything goes through the `RunEventBus`, and both the console and
+  the `run_events` table listen to it.
+
 ## Project layout
 
 ```
