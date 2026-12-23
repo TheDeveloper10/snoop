@@ -4,6 +4,7 @@ import type { SourceFile } from "../domain/SourceFile";
 import { GoLanguageSupport } from "./go/GoLanguageSupport";
 import { JavaLanguageSupport } from "./java/JavaLanguageSupport";
 import type { FileDependency, LanguageSupport } from "./LanguageSupport";
+import { PhpLanguageSupport } from "./php/PhpLanguageSupport";
 import { TypeScriptLanguageSupport } from "./typescript/TypeScriptLanguageSupport";
 
 /** Builds the language support for one codebase (it indexes the codebase once). */
@@ -48,11 +49,12 @@ export class LanguageRegistry {
 
   static withBuiltInLanguages(): LanguageRegistry {
     return new LanguageRegistry(
-      ["Go", "Java", "TypeScript", "JavaScript"],
+      ["Go", "Java", "TypeScript", "JavaScript", "PHP"],
       [
         (codebase) => new GoLanguageSupport(codebase),
         (codebase) => new JavaLanguageSupport(codebase),
         (codebase) => new TypeScriptLanguageSupport(codebase),
+        (codebase) => new PhpLanguageSupport(codebase),
       ],
     );
   }

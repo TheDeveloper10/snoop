@@ -23,7 +23,21 @@ What a good run should report. Useful as ground truth when the accuracy of a mod
 12. **Broken authentication** - `requireAdmin` only checks that the `x-admin` header exists.
 13. **Server-side request forgery** - `productService.importFromUrl` fetches any URL.
 
+## php-reviews
+14. **SQL injection** - `ReviewRepository::findByProduct` concatenates `$sort` into `ORDER BY`.
+    `ReviewService::allowedSort` lets every value through (its name and comment lie).
+15. **Unsafe deserialization** - `ReviewFilters::fromToken` passes the `filters` query parameter to `unserialize`.
+    The `instanceof` check comes after the objects were already created.
+16. **Missing authorization (IDOR)** - `ReviewService::delete` deletes any review; the comment on
+    `ReviewController::destroy` says only the author can (not checked).
+17. **Cross-site scripting** - `public/legacy/preview.php` prints `$_GET['title']` without escaping.
+18. **Authentication bypass** - `public/legacy/export.php` compares md5 hashes with `!=`; the stored hash
+    starts with `0e`, so any key whose md5 is also `0e` + digits passes (type juggling).
+
 ## Safe on purpose (must NOT be reported)
 - `OrderStore.FindByID`, `OrderStore.UpdateStatus`, `AccountRepository.findById`, `AccountRepository.updateBalance`,
   `productRepository.findById`, `productRepository.insert` use parameterized queries.
 - `OrderService.Cancel` checks the owner.
+- `ReviewRepository::findByAuthor`, `find`, `insert`, `updateBody` and `delete` bind their values.
+- `ReviewService::update` checks the author.
+- `public/legacy/preview.php` escapes `body`.

@@ -19,6 +19,7 @@ const TEST_FILE_PATTERNS = [
   /_test\.go$/,
   /\.(test|spec|e2e|stories)\.[cm]?[jt]sx?$/,
   /(Test|Tests|IT|TestCase)\.(java|kt)$/,
+  /(Test|TestCase)\.php$/,
   /(^|\/)test_[^/]*\.py$/,
   /_test\.py$/,
   /_spec\.rb$/,

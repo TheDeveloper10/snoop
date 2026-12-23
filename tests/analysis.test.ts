@@ -153,7 +153,7 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
 
   test("the scout agent adds entrypoints the rules missed, without duplicates or invented files", () => {
     const { entrypoints } = phaseOutput("Entrypoint discovery");
-    expect(entrypoints).toHaveLength(18); // 17 from the rules + 1 from the scout
+    expect(entrypoints).toHaveLength(26); // 25 from the rules + 1 from the scout
     expect(entrypoints.filter((entrypoint: any) => entrypoint.source === "llm").map((entrypoint: any) => entrypoint.name)).toEqual([
       "catalog server start",
     ]);
@@ -267,7 +267,7 @@ describe("snoop analyse, other settings", () => {
     const { model, phaseOutput } = await analyse("rules");
     expect(model.requestsOf("entrypoint-scout")).toHaveLength(0);
     expect(model.requestsOf("context-scout")).toHaveLength(0);
-    expect(phaseOutput("Entrypoint discovery").entrypoints).toHaveLength(17);
+    expect(phaseOutput("Entrypoint discovery").entrypoints).toHaveLength(25);
   });
 
   test("an entrypoint whose context is too large is skipped and flagged, not analyzed", async () => {
@@ -275,7 +275,7 @@ describe("snoop analyse, other settings", () => {
     const { contexts, skipped } = phaseOutput("Context collection");
 
     expect(skipped.length).toBeGreaterThan(0);
-    expect(contexts.length + skipped.length).toBe(17);
+    expect(contexts.length + skipped.length).toBe(25);
     const analyzedEntrypoints = new Set(model.requestsOf("analyzer").map((request) => request.trace.subject));
     expect(analyzedEntrypoints.size).toBe(contexts.length);
     expect(skipped[0].reason).toContain("too large");
@@ -315,7 +315,7 @@ describe("snoop analyse, other settings", () => {
     const command = new AnalyseCommand(configWith(), () => brokenModel, { handle: () => {} });
     const attempt = command.execute({ targets: [SAMPLE_PROJECT], strategy: "rules", reportPath: join(workFolder, "never.html") });
 
-    expect(attempt).rejects.toThrow("The analyzer failed for all 17 entrypoints. First error: HTTP 401: bad key");
+    expect(attempt).rejects.toThrow("The analyzer failed for all 25 entrypoints. First error: HTTP 401: bad key");
     await attempt.catch(() => {});
   });
 

@@ -46,7 +46,7 @@ ${SEVERITY_SCALE}
 # Location
 Report where the faulty code is: the function that contains the flaw. Do not report the entrypoint that leads to it. The same flaw reached from two entrypoints must get the same location.
 - file: the path exactly as written in the <file path="..."> tag.
-- namespace: the Go package, the Java package, or for other languages the file path without its extension.
+- namespace: the Go package, the Java package, the PHP namespace, or for other languages (and PHP files without a namespace) the file path without its extension.
 - className: the class, struct or type that owns the function, or null.
 - method: the name of the function or method only, without parameters, or null for code outside any function.
 

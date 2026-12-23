@@ -2,6 +2,69 @@ const OPENING_BRACKETS = "([{";
 const CLOSING_BRACKETS = ")]}";
 const QUOTES = "\"'`";
 
+/** Copies a text while replacing chosen stretches by spaces. Line breaks are kept, so offsets and line numbers stay the same. */
+export class BlankingCopy {
+  private readonly pieces: string[] = [];
+  private keptFrom = 0;
+
+  constructor(private readonly source: string) {}
+
+  /** Blanks the characters from `from` up to (not including) `until`. Calls must go from left to right. */
+  blankOut(from: number, until: number): void {
+    this.pieces.push(this.source.slice(this.keptFrom, from), this.source.slice(from, until).replace(/[^\n]/g, " "));
+    this.keptFrom = until;
+  }
+
+  toString(): string {
+    return this.pieces.join("") + this.source.slice(this.keptFrom);
+  }
+}
+
+/**
+ * How a language writes comments and strings.
+ * This one fits the languages with C-style comments: Go, Java, JavaScript, TypeScript.
+ * A language that differs extends it (see PhpSyntax).
+ */
+export class CodeSyntax {
+  /** Returns the source with everything that is not code (the comments) replaced by spaces. */
+  blankOutNonCode(source: string): string {
+    const copy = new BlankingCopy(source);
+    let offset = 0;
+    while (offset < source.length) {
+      const character = source[offset];
+      if (character === "/" && source[offset + 1] === "/") {
+        const lineEnd = source.indexOf("\n", offset);
+        const commentEnd = lineEnd === -1 ? source.length : lineEnd;
+        copy.blankOut(offset, commentEnd);
+        offset = commentEnd;
+      } else if (character === "/" && source[offset + 1] === "*") {
+        const close = source.indexOf("*/", offset + 2);
+        const commentEnd = close === -1 ? source.length : close + 2;
+        copy.blankOut(offset, commentEnd);
+        offset = commentEnd;
+      } else if (QUOTES.includes(character)) {
+        offset = this.endOfString(source, offset); // "//" inside a string is not a comment
+      } else {
+        offset++;
+      }
+    }
+    return copy.toString();
+  }
+
+  /** Offset just after the string literal that starts at `start`. */
+  endOfString(text: string, start: number): number {
+    const quote = text[start];
+    const isMultiLine = quote === "`";
+    for (let offset = start + 1; offset < text.length; offset++) {
+      const character = text[offset];
+      if (character === "\\") offset++;
+      else if (character === quote) return offset + 1;
+      else if (character === "\n" && !isMultiLine) return offset; // unterminated: an apostrophe, not a string
+    }
+    return text.length;
+  }
+}
+
 /**
  * Source code with its comments blanked out, plus the helpers the language rules need
  * to read it: line numbers, bracket matching and call arguments.
@@ -13,8 +76,11 @@ export class CodeText {
   readonly text: string;
   private readonly lineStarts: number[] = [0];
 
-  constructor(source: string) {
-    this.text = CodeText.blankOutComments(source);
+  constructor(
+    source: string,
+    private readonly syntax = new CodeSyntax(),
+  ) {
+    this.text = syntax.blankOutNonCode(source);
     for (let offset = this.text.indexOf("\n"); offset !== -1; offset = this.text.indexOf("\n", offset + 1)) {
       this.lineStarts.push(offset + 1);
     }
@@ -43,7 +109,7 @@ export class CodeText {
     for (let offset = openOffset; offset < this.text.length; offset++) {
       const character = this.text[offset];
       if (QUOTES.includes(character)) {
-        offset = CodeText.endOfString(this.text, offset) - 1;
+        offset = this.syntax.endOfString(this.text, offset) - 1;
       } else if (OPENING_BRACKETS.includes(character)) {
         depth++;
       } else if (CLOSING_BRACKETS.includes(character)) {
@@ -65,7 +131,7 @@ export class CodeText {
     for (let offset = openOffset + 1; offset < closeOffset; offset++) {
       const character = this.text[offset];
       if (QUOTES.includes(character)) {
-        offset = CodeText.endOfString(this.text, offset) - 1;
+        offset = this.syntax.endOfString(this.text, offset) - 1;
       } else if (OPENING_BRACKETS.includes(character)) {
         depth++;
       } else if (CLOSING_BRACKETS.includes(character)) {
@@ -78,48 +144,6 @@ export class CodeText {
     const last = this.text.slice(argumentStart, closeOffset).trim();
     if (last) callArguments.push(last);
     return callArguments;
-  }
-
-  /** Works for languages with C-style comments: Go, Java, JavaScript, TypeScript. */
-  private static blankOutComments(source: string): string {
-    const pieces: string[] = [];
-    let keptFrom = 0;
-    let offset = 0;
-
-    const blankOut = (until: number) => {
-      pieces.push(source.slice(keptFrom, offset), source.slice(offset, until).replace(/[^\n]/g, " "));
-      offset = keptFrom = until;
-    };
-
-    while (offset < source.length) {
-      const character = source[offset];
-      if (character === "/" && source[offset + 1] === "/") {
-        const lineEnd = source.indexOf("\n", offset);
-        blankOut(lineEnd === -1 ? source.length : lineEnd);
-      } else if (character === "/" && source[offset + 1] === "*") {
-        const commentEnd = source.indexOf("*/", offset + 2);
-        blankOut(commentEnd === -1 ? source.length : commentEnd + 2);
-      } else if (QUOTES.includes(character)) {
-        offset = CodeText.endOfString(source, offset); // "//" inside a string is not a comment
-      } else {
-        offset++;
-      }
-    }
-    pieces.push(source.slice(keptFrom));
-    return pieces.join("");
-  }
-
-  /** Offset just after the string literal that starts at `start`. */
-  private static endOfString(text: string, start: number): number {
-    const quote = text[start];
-    const isMultiLine = quote === "`";
-    for (let offset = start + 1; offset < text.length; offset++) {
-      const character = text[offset];
-      if (character === "\\") offset++;
-      else if (character === quote) return offset + 1;
-      else if (character === "\n" && !isMultiLine) return offset; // unterminated: an apostrophe, not a string
-    }
-    return text.length;
   }
 }
 

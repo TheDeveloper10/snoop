@@ -18,7 +18,7 @@ const DEFINITIONS: LanguageDefinition[] = [
   { name: "Kotlin", role: "code", extensions: [".kt", ".kts"] },
   { name: "Scala", role: "code", extensions: [".scala"] },
   { name: "Ruby", role: "code", extensions: [".rb"] },
-  { name: "PHP", role: "code", extensions: [".php"] },
+  { name: "PHP", role: "code", extensions: [".php", ".phtml"] },
   { name: "Rust", role: "code", extensions: [".rs"] },
   { name: "C", role: "code", extensions: [".c", ".h"] },
   { name: "C++", role: "code", extensions: [".cc", ".cpp", ".cxx", ".hpp", ".hh"] },
@@ -37,6 +37,7 @@ const DEFINITIONS: LanguageDefinition[] = [
   { name: "Properties", role: "supporting", extensions: [".properties"] },
   { name: "Protocol Buffers", role: "supporting", extensions: [".proto"] },
   { name: "GraphQL", role: "supporting", extensions: [".graphql", ".gql"] },
+  { name: "Twig", role: "supporting", extensions: [".twig"] },
   { name: "Go module", role: "supporting", fileNames: ["go.mod"] },
   { name: "Dockerfile", role: "supporting", fileNames: ["Dockerfile"] },
 ];

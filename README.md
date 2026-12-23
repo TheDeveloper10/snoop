@@ -77,10 +77,17 @@ Things worth knowing:
 
 Rules exist for **Go** (net/http, gorilla/mux, chi, gin, echo, fiber, gRPC, cobra, urfave/cli, cron,
 Lambda, database/sql and friends), **Java** (Spring MVC/WebFlux, JAX-RS, Micronaut, servlets, gRPC,
-Kafka/Rabbit/JMS/SQS listeners, `@Scheduled`, GraphQL, picocli, Spring Data, JDBC, MyBatis) and
+Kafka/Rabbit/JMS/SQS listeners, `@Scheduled`, GraphQL, picocli, Spring Data, JDBC, MyBatis),
 **TypeScript/JavaScript** (Express, Koa, Fastify, Hono, NestJS, Next.js, SvelteKit, Remix, tRPC,
 Lambda handlers, commander/yargs, socket.io, BullMQ, kafkajs, cron, Prisma/TypeORM/pg and other
-database packages). Every other language is covered by the scout agent alone.
+database packages) and **PHP** (Laravel and Lumen routes with groups, prefixes and resource
+controllers, Symfony route attributes and docblock annotations, Slim, CodeIgniter, FastRoute,
+artisan and Symfony console commands, queue jobs, message handlers, WordPress AJAX and REST
+hooks, plain PHP pages and command line scripts, PDO/mysqli/Doctrine and raw Eloquent queries).
+Every other language is covered by the scout agent alone.
+
+For PHP the import graph follows `use` imports, classes of the same namespace, `require`/`include`
+and the Blade or Twig templates that a controller renders.
 
 `rules` costs nothing for phases 2 and 3 and gives the same result every time. `hybrid` sends the
 whole codebase through the scout model once, plus one or two scout calls per entrypoint.
@@ -166,7 +173,7 @@ src/
   config/      AppConfig: reads .env
   domain/      Codebase, SourceFile, Entrypoint, EntrypointContext, Finding, FindingIdentifier
   workspace/   loading target folders from disk, language detection
-  languages/   deterministic knowledge per language (go/, java/, typescript/), LanguageRegistry
+  languages/   deterministic knowledge per language (go/, java/, typescript/, php/), LanguageRegistry
   discovery/   entrypoint detectors: rules, scout agent, chain of both
   context/     context collectors: entry file, import graph, scout-assisted
   agents/      Agent base class and the five agents with their prompts and answer schemas
@@ -177,7 +184,7 @@ src/
   storage/     SQLite schema and repositories
   report/      HTML report
 tests/         bun test; the model is replaced by a scripted FakeLlmClient
-samples/       vulnerable-shop: a deliberately vulnerable project in Go, Java and TypeScript
+samples/       vulnerable-shop: a deliberately vulnerable project in Go, Java, TypeScript and PHP
 ```
 
 ## Extending
@@ -214,7 +221,7 @@ recording come from the base class.
 file) and register it in `LanguageRegistry.withBuiltInLanguages()`.
 
 **Add a rule to an existing language.** See `GoEntrypointRules`, `JavaEntrypointRules`,
-`TsEntrypointRules`; each framework is one small method, and `tests/languages/` has a test per framework.
+`TsEntrypointRules`, `PhpEntrypointRules`; each framework is one small method, and `tests/languages/` has a test per framework.
 
 ### Planned next steps and where they plug in
 
@@ -231,6 +238,6 @@ file) and register it in `LanguageRegistry.withBuiltInLanguages()`.
 ## Tests
 
 ```sh
-bun test            # 85 tests, no network, no key needed
+bun test            # 101 tests, no network, no key needed
 bun run typecheck
 ```

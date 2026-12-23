@@ -14,7 +14,7 @@ Options:
   -o, --output <file>      Where to write the HTML report (default: ./snoop-reports/snoop-report-<run>.html).
   -s, --strategy <name>    How entrypoints and their context are found:
                              hybrid  language rules first, then an AI agent adds what they missed (default)
-                             rules   language rules only (Go, Java, TypeScript/JavaScript)
+                             rules   language rules only (Go, Java, TypeScript/JavaScript, PHP)
                              llm     AI agent only
   -c, --concurrency <n>    How many agents may run at the same time (default: MAX_CONCURRENT_AGENTS in .env).
   -h, --help               Show this text.
