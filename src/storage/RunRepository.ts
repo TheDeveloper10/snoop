@@ -17,12 +17,19 @@ export class RunRepository {
       .run(error ? "failed" : "completed", timestamp(), error, runId);
   }
 
-  /** Returns the id of the new phase run. */
-  startPhase(runId: string, position: number, name: string, input: unknown): number {
+  /** Returns the id of the new phase run. Its input is stored with recordPhaseInput. */
+  startPhase(runId: string, position: number, name: string): number {
     const result = this.database.connection
-      .query("INSERT INTO phase_runs (run_id, position, name, status, started_at, input_json) VALUES (?, ?, ?, 'running', ?, ?)")
-      .run(runId, position, name, timestamp(), JSON.stringify(input ?? null));
+      .query("INSERT INTO phase_runs (run_id, position, name, status, started_at, input_json) VALUES (?, ?, ?, 'running', ?, 'null')")
+      .run(runId, position, name, timestamp());
     return Number(result.lastInsertRowid);
+  }
+
+  /** Separate from startPhase: a phase that starts early is running before its whole input exists. */
+  recordPhaseInput(phaseRunId: number, input: unknown): void {
+    this.database.connection
+      .query("UPDATE phase_runs SET input_json = ? WHERE id = ?")
+      .run(JSON.stringify(input ?? null), phaseRunId);
   }
 
   completePhase(phaseRunId: number, output: unknown): void {

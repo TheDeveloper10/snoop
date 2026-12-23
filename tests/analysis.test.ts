@@ -25,12 +25,11 @@ afterAll(() => {
   rmSync(workFolder, { recursive: true, force: true });
 });
 
-const agent = (model: string) => ({ model, effort: "low" as const, temperature: null });
+const agent = (model: string) => ({ models: [model], effort: "low" as const, temperature: null });
 
 function configWith(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
-    openRouterApiKey: "not-used",
-    openRouterBaseUrl: "https://gateway.test",
+    llm: { name: "openrouter", apiKey: "secret-key-of-the-test", baseUrl: "https://gateway.test" },
     agents: { scout: agent("test/scout"), analyzer: agent("test/analyzer"), critic: agent("test/critic"), verifier: agent("test/verifier") },
     sqlitePath: join(workFolder, `${crypto.randomUUID()}.sqlite`),
     maxConcurrentAgents: 4,
@@ -252,7 +251,7 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
     const [run] = query("SELECT * FROM runs");
     expect(run.status).toBe("completed");
     expect(run.settings_json).toContain("test/analyzer");
-    expect(run.settings_json).not.toContain("not-used");
+    expect(run.settings_json).not.toContain("secret-key-of-the-test");
 
     const eventTypes = new Set(query("SELECT type FROM run_events").map((row) => row.type));
     for (const type of ["run-started", "phase-started", "step", "work-progress", "agent-started", "agent-finished", "phase-finished", "run-finished"]) {
@@ -282,6 +281,33 @@ describe("snoop analyse, other settings", () => {
     expect(skipped[0].reason).toContain("too large");
     expect(summary.notAnalyzedEntrypoints).toBeGreaterThanOrEqual(skipped.length);
     expect(report).toContain("The context is too large");
+  });
+
+  test("the critic reviews an analysis while other entrypoints are still being analyzed", async () => {
+    let criticHasStarted!: () => void;
+    const firstCriticCall = new Promise<void>((resolve) => (criticHasStarted = resolve));
+    const tooLate = Bun.sleep(3000).then(() => { throw new Error("The critic did not start before the analyzer was finished."); });
+
+    const model = scriptedModel();
+    const answer = model.complete.bind(model);
+    model.complete = async (request) => {
+      if (request.trace.agent === "critic") criticHasStarted();
+      // One analysis is not finished until a critic has started on another one.
+      if (request.trace.agent === "analyzer" && userPromptOf(request).includes('"name": "GET /orders"')) await Promise.race([firstCriticCall, tooLate]);
+      return answer(request);
+    };
+
+    const { events, query } = await analyse("rules", configWith(), model);
+
+    const order = events.map((event) => ("phase" in event ? `${event.type} ${event.phase}` : event.type));
+    expect(order.indexOf("phase-started Critic")).toBeLessThan(order.indexOf("phase-finished Analyzer"));
+    expect(order.indexOf("phase-finished Analyzer")).toBeLessThan(order.indexOf("phase-finished Critic"));
+    // Every model call is still filed under its own phase.
+    expect(query("SELECT DISTINCT c.agent, p.name FROM llm_calls c JOIN phase_runs p ON p.id = c.phase_run_id ORDER BY c.agent")).toEqual([
+      { agent: "analyzer", name: "Analyzer" },
+      { agent: "critic", name: "Critic" },
+      { agent: "verifier", name: "Verifier" },
+    ]);
   });
 
   test("when the analyzer fails for every entrypoint the run fails instead of writing an empty report", async () => {

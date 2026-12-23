@@ -28,6 +28,8 @@ export abstract class Agent<TInput, TAnswer> {
   constructor(
     private readonly settings: AgentSettings,
     private readonly llm: LlmClient,
+    /** Picks among several configured models. Replaceable so tests can decide the pick. */
+    private readonly random: () => number = Math.random,
   ) {}
 
   /**
@@ -41,10 +43,12 @@ export abstract class Agent<TInput, TAnswer> {
   private async ask(input: TInput, subject: string, run: RunContext): Promise<TAnswer> {
     const jsonSchema = this.answerJsonSchema();
     const messages: ChatMessage[] = [{ role: "user", content: this.userPrompt(input) }];
+    // One model for the whole call: a correction goes back to the model that gave the answer.
+    const model = this.pickModel();
 
     for (let correction = 0; ; correction++) {
       const response = await this.llm.complete({
-        model: this.settings.model,
+        model,
         effort: this.settings.effort,
         temperature: this.settings.temperature,
         systemPrompt: `${this.systemPrompt().trim()}\n\n${this.answerFormatInstructions(jsonSchema)}`,
@@ -63,6 +67,12 @@ export abstract class Agent<TInput, TAnswer> {
         { role: "user", content: `Your answer could not be used: ${result.problem}\nAnswer again with only the corrected JSON object.` },
       );
     }
+  }
+
+  /** With several models configured, each call uses a random one of them. */
+  private pickModel(): string {
+    const { models } = this.settings;
+    return models[Math.floor(this.random() * models.length)];
   }
 
   private answerJsonSchema(): object {

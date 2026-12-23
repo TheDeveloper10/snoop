@@ -52,7 +52,7 @@ export class LlmCallRepository {
                 COALESCE(SUM(error IS NOT NULL), 0)             AS failedCalls,
                 COALESCE(SUM(prompt_tokens), 0)                 AS promptTokens,
                 COALESCE(SUM(completion_tokens), 0)             AS completionTokens,
-                COALESCE(SUM(cost_usd), 0)                      AS costUsd
+                SUM(cost_usd)                                   AS costUsd
            FROM llm_calls WHERE run_id = ?`,
       )
       .get(runId) as LlmUsageTotals;

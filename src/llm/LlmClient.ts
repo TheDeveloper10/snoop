@@ -21,6 +21,7 @@ export interface CallTrace {
 }
 
 export interface LlmRequest {
+  /** The model's name as the provider knows it. */
   model: string;
   effort: ReasoningEffort;
   /** null = let the model use its default. Some models reject a temperature. */
@@ -46,7 +47,8 @@ export interface LlmResponse {
 
 /**
  * The only door to a language model.
- * OpenRouterClient is the real one; decorators add retries and recording; tests use a fake.
+ * OpenRouterClient and BedrockClient are the real ones (LLM_PROVIDER chooses);
+ * decorators add retries and recording; tests use a fake.
  */
 export interface LlmClient {
   complete(request: LlmRequest): Promise<LlmResponse>;

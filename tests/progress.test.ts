@@ -29,6 +29,33 @@ describe("ConsoleProgressReporter", () => {
     expect(output).toEndWith("\r\x1b[2K[4/8] Analyzer done in 1m 1s - 5 possible findings\n");
   });
 
+  test("two phases that work at the same time share the status line", () => {
+    const output = report(true, [
+      { type: "phase-started", phase: "Analyzer", position: 4, totalPhases: 8 },
+      { type: "phase-started", phase: "Critic", position: 5, totalPhases: 8, alongside: "Analyzer" },
+      { type: "work-progress", phase: "Analyzer", unit: "entrypoints", done: 0, failed: 0, total: 3 },
+      { type: "work-progress", phase: "Critic", unit: "entrypoints", done: 0, failed: 0, total: 0 },
+      { type: "work-progress", phase: "Analyzer", unit: "entrypoints", done: 2, failed: 0, total: 3 },
+      { type: "work-progress", phase: "Critic", unit: "entrypoints", done: 1, failed: 0, total: 2 },
+      { type: "phase-finished", phase: "Analyzer", position: 4, totalPhases: 8, durationMs: 900, summary: "5 possible findings" },
+      { type: "work-progress", phase: "Critic", unit: "entrypoints", done: 3, failed: 0, total: 3 },
+      { type: "phase-finished", phase: "Critic", position: 5, totalPhases: 8, durationMs: 950, summary: "4 findings kept" },
+    ]);
+
+    expect(output).toContain("[5/8] Critic ... (takes each result of Analyzer as soon as it is ready)\n");
+    expect(output).toContain("[4/8] Analyzer | 0/3 entrypoints done | [5/8] Critic | waiting for entrypoints | 0 agents running | 0 queued");
+    expect(output).toContain("[4/8] Analyzer | 2/3 entrypoints done | [5/8] Critic | 1/2 entrypoints done | 0 agents running | 0 queued");
+    expect(output).toContain("[4/8] Analyzer done in 900ms - 5 possible findings\n");
+    // Once the analyzer is done, only the critic is left on the status line.
+    expect(output).toContain("\r\x1b[2K[5/8] Critic | 3/3 entrypoints done | 0 agents running | 0 queued");
+    expect(output).toEndWith("[5/8] Critic done in 950ms - 4 findings kept\n");
+  });
+
+  test("a run on a provider that reports no prices says so", () => {
+    const usage = { calls: 3, failedCalls: 0, promptTokens: 300, completionTokens: 60, costUsd: null };
+    expect(report(false, [{ type: "run-finished", runId: "r", durationMs: 1200, usage }])).toContain("cost: not reported by the provider");
+  });
+
   test("in a log file: plain lines, no control characters", () => {
     const output = report(false, events);
 

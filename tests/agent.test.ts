@@ -28,7 +28,7 @@ function newRun(maxConcurrentAgents = 2) {
   return { run: new RunContext("test-run", events, new AgentPool(maxConcurrentAgents, events)), published };
 }
 
-const settings = { model: "test/model", effort: "low" as const, temperature: null };
+const settings = { models: ["test/model"], effort: "low" as const, temperature: null };
 
 describe("Agent", () => {
   test("sends the system prompt with the JSON schema and returns the validated answer", async () => {
@@ -58,6 +58,19 @@ describe("Agent", () => {
     const lastConversation = llm.requests[2].messages.map((message) => message.role);
     expect(lastConversation).toEqual(["user", "assistant", "user", "assistant", "user"]);
     expect(llm.requests[1].messages[2].content).toContain("does not follow the schema: answer:");
+  });
+
+  test("with several models, each call uses a random one and keeps it for its corrections", async () => {
+    const threeModels = { ...settings, models: ["vendor/a", "vendor/b", "vendor/c"] };
+    const answers = ["not json", '{"answer": 1}', '{"answer": 2}'];
+    const llm = new FakeLlmClient({ echo: () => answers.shift()! });
+    const picks = [0.99, 0.4]; // the random numbers the two calls get
+    const agent = new EchoAgent(threeModels, llm, () => picks.shift()!);
+
+    await agent.run("first question", "s1", newRun().run); // needs one correction
+    await agent.run("second question", "s2", newRun().run);
+
+    expect(llm.requests.map((request) => request.model)).toEqual(["vendor/c", "vendor/c", "vendor/b"]);
   });
 
   test("gives up after the allowed corrections", async () => {

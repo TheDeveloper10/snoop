@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AgentPool } from "../src/pipeline/AgentPool";
-import { Phase } from "../src/pipeline/Phase";
+import { EarlyStartPhase, Phase, StreamingPhase, type EarlyWork } from "../src/pipeline/Phase";
 import { Pipeline } from "../src/pipeline/Pipeline";
 import { RunContext } from "../src/pipeline/RunContext";
 import type { RunEvent } from "../src/progress/RunEvent";
@@ -50,6 +50,49 @@ class Explode extends Phase<string[], number> {
   }
 }
 
+/** Writes down what happens, in order, so tests can see which phase worked when. */
+const diary: string[] = [];
+
+/** Hands every word over as soon as it is cut off the sentence. */
+class SplitWordByWord extends StreamingPhase<string, string, string[]> {
+  readonly name = "Split";
+  async runAndHandOver(sentence: string, run: RunContext, handOver: (word: string) => void) {
+    const words = sentence.split(" ");
+    for (const word of words) {
+      if (word === "boom") throw new Error("cannot split boom");
+      diary.push(`split off "${word}"`);
+      handOver(word);
+      await Bun.sleep(1); // gives the next phase time to work on the word
+    }
+    diary.push("splitting finished");
+    return words;
+  }
+  summarize(words: string[]) {
+    return `${words.length} words`;
+  }
+}
+
+/** Measures each word the moment it arrives. */
+class MeasureWords extends EarlyStartPhase<string, string[], number[]> {
+  readonly name = "Measure";
+  startEarly(run: RunContext): EarlyWork<string, string[], number[]> {
+    const lengths = new Map<string, Promise<number>>();
+    return {
+      accept: (word) => {
+        run.step(`measuring ${word}`);
+        lengths.set(word, Promise.resolve().then(() => (diary.push(`measured "${word}"`), word.length)));
+      },
+      finish: (words) => Promise.all(words.map((word) => lengths.get(word)!)),
+    };
+  }
+  protected partsOf(words: string[]) {
+    return words;
+  }
+  summarize(lengths: number[]) {
+    return `${lengths.length} lengths`;
+  }
+}
+
 function newRun() {
   const database = new SnoopDatabase(":memory:");
   const runs = new RunRepository(database);
@@ -95,6 +138,47 @@ describe("Pipeline", () => {
     expect(run.outputs.of(SplitWords)).toEqual(["a", "bc"]);
     expect(run.outputs.of(CountLetters)).toBe(3);
     expect(() => run.outputs.of(DropShortWords)).toThrow("has not run");
+  });
+
+  test("a phase added with thenWithoutWaiting works on every part while the phase before is still running", async () => {
+    diary.length = 0;
+    const { run, runs, published, phaseRows } = newRun();
+    const pipeline = Pipeline.startingWith(new SplitWordByWord()).thenWithoutWaiting(new MeasureWords());
+
+    expect(await pipeline.execute("to be", run, runs)).toEqual([2, 2]);
+    expect(diary).toEqual(['split off "to"', 'measured "to"', 'split off "be"', 'measured "be"', "splitting finished"]);
+
+    // Both phases are stored like any other: the second one's input is the first one's whole output.
+    expect(phaseRows()).toEqual([
+      { position: 1, name: "Split", status: "completed", input_json: '"to be"', output_json: '["to","be"]', error: null },
+      { position: 2, name: "Measure", status: "completed", input_json: '["to","be"]', output_json: "[2,2]", error: null },
+    ]);
+    expect(published.map((event) => `${event.type} ${"phase" in event ? event.phase : ""}`)).toEqual([
+      "phase-started Split", "phase-started Measure", "step Measure", "step Measure", "phase-finished Split", "phase-finished Measure",
+    ]);
+    expect(published[1]).toMatchObject({ alongside: "Split" });
+    expect(run.outputs.of(MeasureWords)).toEqual([2, 2]);
+  });
+
+  test("a phase that can start early also works after a phase that hands nothing over", async () => {
+    const { run, runs } = newRun();
+    const pipeline = Pipeline.startingWith(new SplitWords()).then(new MeasureWords());
+    expect(await pipeline.execute("not at all", run, runs)).toEqual([3, 2, 3]);
+
+    // @ts-expect-error - SplitWords hands over no parts, so nothing can start early on them.
+    Pipeline.startingWith(new SplitWords()).thenWithoutWaiting(new MeasureWords());
+  });
+
+  test("when a phase fails, the phase that started early on its parts is stopped too", async () => {
+    const { run, runs, phaseRows } = newRun();
+    const execution = Pipeline.startingWith(new SplitWordByWord()).thenWithoutWaiting(new MeasureWords()).execute("to boom", run, runs);
+
+    expect(execution).rejects.toThrow("cannot split boom");
+    await execution.catch(() => {});
+    expect(phaseRows().map((row) => [row.name, row.status, row.error])).toEqual([
+      ["Split", "failed", "cannot split boom"],
+      ["Measure", "failed", "Stopped because Split failed."],
+    ]);
   });
 
   test("a failing phase stops the run and is recorded as failed", async () => {

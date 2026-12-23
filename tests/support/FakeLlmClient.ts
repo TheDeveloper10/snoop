@@ -4,7 +4,8 @@ type Responder = (request: LlmRequest) => unknown;
 
 /**
  * A model that answers from a script: one responder per agent name.
- * A responder returns the answer object (it is sent back as JSON) or a raw string.
+ * A responder returns the answer object (it is sent back as JSON) or a raw string,
+ * or a promise of one of them when the answer should take time.
  */
 export class FakeLlmClient implements LlmClient {
   readonly requests: LlmRequest[] = [];
@@ -16,7 +17,7 @@ export class FakeLlmClient implements LlmClient {
     const responder = this.responders[request.trace.agent];
     if (!responder) throw new Error(`FakeLlmClient has no responder for agent "${request.trace.agent}"`);
 
-    const answer = responder(request);
+    const answer = await responder(request);
     return {
       content: typeof answer === "string" ? answer : JSON.stringify(answer),
       reasoning: `thinking about ${request.trace.subject}`,

@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { describeForStorage, type AppConfig } from "../config/AppConfig";
+import { createLlmClient } from "../llm/createLlmClient";
 import type { LlmClient } from "../llm/LlmClient";
-import { OpenRouterClient } from "../llm/OpenRouterClient";
 import { RecordingLlmClient } from "../llm/RecordingLlmClient";
 import { RetryingLlmClient } from "../llm/RetryingLlmClient";
 import { AnalysisPipelineFactory, type Strategy } from "../phases/AnalysisPipelineFactory";
@@ -35,8 +35,7 @@ export class AnalyseCommand {
   constructor(
     private readonly config: AppConfig,
     /** Replaceable so tests can run the whole command against a fake model. */
-    private readonly createLlmClient: (config: AppConfig) => LlmClient = (config) =>
-      new OpenRouterClient(config.openRouterApiKey, config.openRouterBaseUrl),
+    private readonly connectToModels: (config: AppConfig) => LlmClient = (config) => createLlmClient(config.llm),
     private readonly progress: RunEventListener = new ConsoleProgressReporter(),
   ) {}
 
@@ -52,7 +51,7 @@ export class AnalyseCommand {
     events.subscribe(this.progress);
 
     // Every model call is recorded; failed calls are retried (and each retry is recorded too).
-    const llm = new RetryingLlmClient(new RecordingLlmClient(this.createLlmClient(this.config), llmCalls));
+    const llm = new RetryingLlmClient(new RecordingLlmClient(this.connectToModels(this.config), llmCalls));
     const reportPath = resolve(options.reportPath ?? `snoop-reports/snoop-report-${runId}.html`);
     const pipeline = new AnalysisPipelineFactory(this.config, llm).create(options.strategy, reportPath);
     const run = new RunContext(runId, events, new AgentPool(this.config.maxConcurrentAgents, events));

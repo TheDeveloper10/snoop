@@ -210,7 +210,11 @@ ${cards}
       )
       .join("\n      ");
     const agents = Object.entries(data.agents)
-      .map(([agent, settings]) => `<tr><td>${escapeHtml(agent)}</td><td><code>${escapeHtml(settings.model)}</code></td><td>${escapeHtml(settings.effort)}</td></tr>`)
+      .map(([agent, settings]) => {
+        // Several models: every call of the agent used one of them, picked at random.
+        const models = settings.models.map((model) => `<code>${escapeHtml(model)}</code>`).join(" or ");
+        return `<tr><td>${escapeHtml(agent)}</td><td>${models}</td><td>${escapeHtml(settings.effort)}</td></tr>`;
+      })
       .join("\n      ");
 
     return `<section>

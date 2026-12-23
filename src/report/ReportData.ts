@@ -26,6 +26,6 @@ export interface ReportData {
   findings: VerifiedFinding[];
   notAnalyzed: NotAnalyzedEntrypoint[];
   statistics: ReportStatistics;
-  /** Agent name -> model and effort used. */
+  /** Agent name -> models and effort used. */
   agents: Record<string, AgentSettings>;
 }
