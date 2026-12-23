@@ -12,8 +12,9 @@ cp .env.example .env       # then add your OpenRouter key
 bun run snoop analyse --target ./my-project
 ```
 
-The report goes to `./snoop-reports/`. To try it, use `--target samples/vulnerable-shop`:
-a vulnerable sample project whose planted flaws are listed in its `EXPECTED_FINDINGS.md`.
+The report goes to `./snoop-reports/`. To try it, use
+`--target tests/fixtures/vulnerable-shop`: the vulnerable project the tests run against, whose
+planted flaws are listed in its `EXPECTED_FINDINGS.md`.
 
 | Option | Meaning |
 | --- | --- |

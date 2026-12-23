@@ -6,7 +6,7 @@ import { CodebaseLoader } from "../../src/workspace/CodebaseLoader";
 import { FileFilter } from "../../src/workspace/FileFilter";
 import { LanguageCatalog } from "../../src/workspace/LanguageCatalog";
 
-export const SAMPLE_PROJECT = `${import.meta.dir}/../../samples/vulnerable-shop`.replaceAll("\\", "/");
+export const SAMPLE_PROJECT = `${import.meta.dir}/../fixtures/vulnerable-shop`.replaceAll("\\", "/");
 
 export const languages = LanguageRegistry.withBuiltInLanguages();
 
