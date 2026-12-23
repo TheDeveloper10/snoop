@@ -1,0 +1,6 @@
+{
+  "name": "ts-catalog",
+  "private": true,
+  "type": "module",
+  "dependencies": { "express": "^4.19.0", "pg": "^8.11.0" }
+}

@@ -1,0 +1,308 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AnalyseCommand } from "../src/cli/AnalyseCommand";
+import type { AppConfig } from "../src/config/AppConfig";
+import type { Strategy } from "../src/phases/AnalysisPipelineFactory";
+import type { RunEvent } from "../src/progress/RunEvent";
+import { SnoopDatabase } from "../src/storage/SnoopDatabase";
+import { SAMPLE_PROJECT } from "./support/codebase";
+import { FakeLlmClient, userPromptOf } from "./support/FakeLlmClient";
+import { findingWith } from "./support/findings";
+
+const workFolder = mkdtempSync(join(tmpdir(), "snoop-test-"));
+const openedDatabases: SnoopDatabase[] = [];
+
+function openDatabase(path: string): SnoopDatabase {
+  const database = new SnoopDatabase(path);
+  openedDatabases.push(database);
+  return database;
+}
+
+afterAll(() => {
+  for (const database of openedDatabases) database.close();
+  rmSync(workFolder, { recursive: true, force: true });
+});
+
+const agent = (model: string) => ({ model, effort: "low" as const, temperature: null });
+
+function configWith(overrides: Partial<AppConfig> = {}): AppConfig {
+  return {
+    openRouterApiKey: "not-used",
+    openRouterBaseUrl: "https://gateway.test",
+    agents: { scout: agent("test/scout"), analyzer: agent("test/analyzer"), critic: agent("test/critic"), verifier: agent("test/verifier") },
+    sqlitePath: join(workFolder, `${crypto.randomUUID()}.sqlite`),
+    maxConcurrentAgents: 4,
+    maxContextTokens: 150_000,
+    maxContextDepth: 6,
+    scoutBatchTokens: 40_000,
+    ...overrides,
+  };
+}
+
+/** Reads the JSON of a <tag>...</tag> section of a prompt. */
+function section(prompt: string, tag: string): any {
+  const match = new RegExp(`<${tag}>\\n([\\s\\S]*?)\\n</${tag}>`).exec(prompt);
+  if (!match) throw new Error(`The prompt has no <${tag}> section`);
+  return JSON.parse(match[1]);
+}
+
+const sqlInjection = findingWith({ severity: 7 });
+const commandInjection = findingWith({
+  title: "Command injection in <script>export</script>",
+  group: "command-injection",
+  severity: 9,
+  location: { file: "go-orders/internal/api/order_handler.go", className: "OrderHandler", method: "Export", startLine: 52, endLine: 52 },
+});
+const styleComplaint = findingWith({
+  title: "Variable name is too short",
+  kind: "bug",
+  group: "other",
+  severity: 2,
+  location: { file: "go-orders/internal/api/order_handler.go", className: "OrderHandler", method: "List" },
+});
+const weakGuess = findingWith({
+  title: "Maybe a race condition",
+  kind: "bug",
+  group: "race-condition",
+  severity: 5,
+  location: { file: "go-orders/internal/service/order_service.go", className: "OrderService", method: "Cancel" },
+});
+
+/** A scripted model: plays all five agents for the sample project. */
+function scriptedModel(): FakeLlmClient {
+  return new FakeLlmClient({
+    "entrypoint-scout": (request) => {
+      const prompt = userPromptOf(request);
+      if (!prompt.includes('<file path="ts-catalog/src/server.ts"')) return { entrypoints: [] };
+      return {
+        entrypoints: [
+          { file: "ts-catalog/src/server.ts", line: 5, symbol: null, kind: "main", name: "catalog server start", reason: "Starts the HTTP server." },
+          // Already found by the rules (same handler): must not appear twice.
+          { file: "ts-catalog/src/controllers/productController.ts", line: 5, symbol: "search", kind: "http", name: "search products", reason: "duplicate" },
+          // A file the model was never shown: must be ignored.
+          { file: "ts-catalog/src/ghost.ts", line: 1, symbol: null, kind: "http", name: "ghost", reason: "invented" },
+        ],
+      };
+    },
+    "context-scout": (request) => {
+      const prompt = userPromptOf(request);
+      const isBackupRoute = section(prompt, "entrypoint").name === "POST /admin/backup";
+      const offered: string[] = section(prompt, "other_project_files");
+      return {
+        missingFiles: isBackupRoute && offered.includes("ts-catalog/src/server.ts")
+          ? [{ path: "ts-catalog/src/server.ts", reason: "Mounts the admin router." }, { path: "invented/file.ts", reason: "?" }]
+          : [],
+      };
+    },
+    analyzer: (request) => {
+      const prompt = userPromptOf(request);
+      const entrypoint = section(prompt, "entrypoint");
+      if (entrypoint.name === "GET /statements/download") return "I cannot answer in JSON.";
+
+      const findings = [];
+      if (prompt.includes('<file path="go-orders/internal/store/order_store.go"')) findings.push(sqlInjection);
+      if (entrypoint.name === "GET /admin/export") findings.push(commandInjection);
+      if (entrypoint.name === "GET /orders") findings.push(styleComplaint);
+      if (entrypoint.name === "POST /orders/{id}/cancel") findings.push(weakGuess);
+      return { findings };
+    },
+    critic: (request) => {
+      const findings: Array<{ findingId: string; title: string; severity: number; exploitation: string }> =
+        section(userPromptOf(request), "analyzer_findings");
+      return {
+        reviews: findings.map((finding) => ({
+          findingId: finding.findingId,
+          verdict: finding.title === styleComplaint.title ? "reject" : "keep",
+          reason: "Checked against the code.",
+          severity: finding.title === sqlInjection.title ? 8 : finding.severity,
+          exploitation: finding.exploitation,
+        })),
+      };
+    },
+    verifier: (request) => {
+      const finding = section(userPromptOf(request), "finding");
+      return {
+        verdict: finding.title === weakGuess.title ? "rejected" : "confirmed",
+        confidence: "high",
+        reason: "Traced the input to the statement.",
+        title: finding.title,
+        severity: finding.severity,
+        description: finding.description,
+        exploitation: finding.exploitation,
+        recommendation: finding.recommendation,
+      };
+    },
+  });
+}
+
+async function analyse(strategy: Strategy, config = configWith(), model = scriptedModel()) {
+  const events: RunEvent[] = [];
+  const reportPath = join(workFolder, `${crypto.randomUUID()}.html`);
+  const command = new AnalyseCommand(config, () => model, { handle: (event) => void events.push(event) });
+  const summary = await command.execute({ targets: [SAMPLE_PROJECT], strategy, reportPath });
+
+  const database = openDatabase(config.sqlitePath);
+  const query = (sql: string) => database.connection.query(sql).all() as any[];
+  const phaseOutput = (name: string) => JSON.parse(query(`SELECT output_json FROM phase_runs WHERE name = '${name}'`)[0].output_json);
+  return { summary, events, model, query, phaseOutput, report: readFileSync(reportPath, "utf8") };
+}
+
+describe("snoop analyse (hybrid) on the sample project, with a scripted model", async () => {
+  const { summary, events, model, query, phaseOutput, report } = await analyse("hybrid");
+
+  test("the scout agent adds entrypoints the rules missed, without duplicates or invented files", () => {
+    const { entrypoints } = phaseOutput("Entrypoint discovery");
+    expect(entrypoints).toHaveLength(18); // 17 from the rules + 1 from the scout
+    expect(entrypoints.filter((entrypoint: any) => entrypoint.source === "llm").map((entrypoint: any) => entrypoint.name)).toEqual([
+      "catalog server start",
+    ]);
+  });
+
+  test("the scout agent completes a context; paths it invents are ignored", () => {
+    const { contexts } = phaseOutput("Context collection");
+    const backup = contexts.find((context: any) => context.files[0].path === "ts-catalog/src/routes/admin.ts");
+    expect(backup.files.map((file: any) => [file.path, file.addedBy])).toEqual([
+      ["ts-catalog/src/routes/admin.ts", "rules"],
+      ["ts-catalog/src/server.ts", "llm"],
+      // server.ts brings its direct imports along, but not everything behind them.
+      ["ts-catalog/src/routes/products.ts", "rules"],
+    ]);
+  });
+
+  test("the analyzer gets the entrypoint as JSON and the code with line numbers", () => {
+    const prompt = userPromptOf(model.requestsOf("analyzer")[0]);
+    expect(section(prompt, "entrypoint")).toMatchObject({ id: "EP-001", kind: "main" });
+    expect(prompt).toContain('<file path="go-orders/cmd/server/main.go" language="Go" note="the entrypoint is in this file">');
+    expect(prompt).toContain("13| func main() {");
+  });
+
+  test("an entrypoint whose analyzer fails is flagged, and the run goes on", () => {
+    const { failed } = phaseOutput("Analyzer");
+    expect(failed.map((entry: any) => entry.entrypoint.name)).toEqual(["GET /statements/download"]);
+    expect(summary.notAnalyzedEntrypoints).toBe(1);
+  });
+
+  test("the critic rejects weak findings and corrects severities", () => {
+    const { accepted, rejected } = phaseOutput("Critic");
+    expect(rejected.map((entry: any) => entry.finding.title)).toEqual([styleComplaint.title]);
+    expect(accepted.filter((entry: any) => entry.finding.title === sqlInjection.title).every((entry: any) => entry.finding.severity === 8)).toBe(true);
+  });
+
+  test("the merger keeps one finding per identifier", () => {
+    const { findings, duplicatesRemoved } = phaseOutput("Merger");
+    expect(findings.map((finding: any) => finding.identity)).toEqual([
+      "github.com/vulnerable-shop/orders/internal/api/orderhandler/export/command-injection",
+      "github.com/vulnerable-shop/orders/internal/store/orderstore/findbyownerandstatus/sql-injection",
+      "github.com/vulnerable-shop/orders/internal/service/orderservice/cancel/race-condition",
+    ]);
+    expect(duplicatesRemoved).toBe(5); // the SQL injection was reported from six entrypoints
+    expect(findings[1].entrypointIds).toHaveLength(6);
+  });
+
+  test("the verifier takes the final decision", () => {
+    const { reportable, rejected } = phaseOutput("Verifier");
+    expect(reportable.map((finding: any) => [finding.finding.severity, finding.status])).toEqual([[9, "confirmed"], [8, "confirmed"]]);
+    expect(rejected.map((entry: any) => entry.finding.title)).toEqual([weakGuess.title]);
+    expect(model.requestsOf("verifier")).toHaveLength(3);
+  });
+
+  test("the report lists findings by severity, escapes model text and flags what was not analyzed", () => {
+    expect(summary).toMatchObject({ findings: 2, highestSeverity: 9 });
+    expect(report.indexOf("1. Command injection")).toBeLessThan(report.indexOf("2. SQL injection"));
+    expect(report).toContain("&lt;script&gt;export&lt;/script&gt;");
+    expect(report).not.toContain("<script>export");
+    expect(report).toContain("Entrypoints that were not analyzed");
+    expect(report).toContain("GET /statements/download");
+    expect(report).not.toContain(weakGuess.title);
+  });
+
+  test("every phase input and output is stored", () => {
+    const phases = query("SELECT name, status, input_json, output_json FROM phase_runs ORDER BY position");
+    expect(phases.map((phase) => phase.name)).toEqual([
+      "Language detection", "Entrypoint discovery", "Context collection", "Analyzer", "Critic", "Merger", "Verifier", "Report",
+    ]);
+    for (const phase of phases) {
+      expect(phase.status).toBe("completed");
+      expect(JSON.parse(phase.input_json)).not.toBeNull();
+      expect(JSON.parse(phase.output_json)).not.toBeNull();
+    }
+    // Each phase's input is the previous phase's output.
+    for (let index = 1; index < phases.length; index++) expect(phases[index].input_json).toBe(phases[index - 1].output_json);
+  });
+
+  test("every model query and response is stored, with thinking, tokens and its phase", () => {
+    const calls = query("SELECT * FROM llm_calls");
+    expect(calls).toHaveLength(model.requests.length);
+    for (const call of calls) {
+      expect(JSON.parse(call.request_json)).toHaveProperty("systemPrompt");
+      expect(call.reasoning).toStartWith("thinking about");
+      expect(call.content).not.toBeNull();
+      expect(call.phase_run_id).not.toBeNull();
+    }
+    const byAgent = query("SELECT agent, COUNT(*) AS calls FROM llm_calls GROUP BY agent ORDER BY agent");
+    expect(byAgent.map((row) => row.agent)).toEqual(["analyzer", "context-scout", "critic", "entrypoint-scout", "verifier"]);
+    // The analyzer that never answered in JSON was asked three times; every attempt is stored.
+    const attempts = query("SELECT attempt FROM llm_calls WHERE agent = 'analyzer' AND content LIKE 'I cannot%' ORDER BY attempt");
+    expect(attempts.map((row) => row.attempt)).toEqual([1, 2, 3]);
+  });
+
+  test("the run and all its steps are stored, and the API key is not", () => {
+    const [run] = query("SELECT * FROM runs");
+    expect(run.status).toBe("completed");
+    expect(run.settings_json).toContain("test/analyzer");
+    expect(run.settings_json).not.toContain("not-used");
+
+    const eventTypes = new Set(query("SELECT type FROM run_events").map((row) => row.type));
+    for (const type of ["run-started", "phase-started", "step", "work-progress", "agent-started", "agent-finished", "phase-finished", "run-finished"]) {
+      expect(eventTypes.has(type)).toBe(true);
+    }
+    expect(query("SELECT COUNT(*) AS count FROM run_events")[0].count).toBe(events.length);
+    expect(events.at(-1)).toMatchObject({ type: "run-finished", usage: { calls: model.requests.length, failedCalls: 0 } });
+  });
+});
+
+describe("snoop analyse, other settings", () => {
+  test("strategy 'rules' never calls the scout agent", async () => {
+    const { model, phaseOutput } = await analyse("rules");
+    expect(model.requestsOf("entrypoint-scout")).toHaveLength(0);
+    expect(model.requestsOf("context-scout")).toHaveLength(0);
+    expect(phaseOutput("Entrypoint discovery").entrypoints).toHaveLength(17);
+  });
+
+  test("an entrypoint whose context is too large is skipped and flagged, not analyzed", async () => {
+    const { summary, model, phaseOutput, report } = await analyse("rules", configWith({ maxContextTokens: 700 }));
+    const { contexts, skipped } = phaseOutput("Context collection");
+
+    expect(skipped.length).toBeGreaterThan(0);
+    expect(contexts.length + skipped.length).toBe(17);
+    const analyzedEntrypoints = new Set(model.requestsOf("analyzer").map((request) => request.trace.subject));
+    expect(analyzedEntrypoints.size).toBe(contexts.length);
+    expect(skipped[0].reason).toContain("too large");
+    expect(summary.notAnalyzedEntrypoints).toBeGreaterThanOrEqual(skipped.length);
+    expect(report).toContain("The context is too large");
+  });
+
+  test("when the analyzer fails for every entrypoint the run fails instead of writing an empty report", async () => {
+    const brokenModel = new FakeLlmClient({ analyzer: () => { throw new Error("HTTP 401: bad key"); } });
+    const command = new AnalyseCommand(configWith(), () => brokenModel, { handle: () => {} });
+    const attempt = command.execute({ targets: [SAMPLE_PROJECT], strategy: "rules", reportPath: join(workFolder, "never.html") });
+
+    expect(attempt).rejects.toThrow("The analyzer failed for all 17 entrypoints. First error: HTTP 401: bad key");
+    await attempt.catch(() => {});
+  });
+
+  test("a run that fails is recorded as failed", async () => {
+    const config = configWith();
+    const command = new AnalyseCommand(config, () => scriptedModel(), { handle: () => {} });
+    const attempt = command.execute({ targets: [join(workFolder, "does-not-exist")], strategy: "rules", reportPath: null });
+
+    expect(attempt).rejects.toThrow("does not exist");
+    await attempt.catch(() => {});
+    const database = openDatabase(config.sqlitePath);
+    expect(database.connection.query("SELECT status, error FROM runs").all()).toEqual([
+      { status: "failed", error: expect.stringContaining("does not exist") },
+    ]);
+  });
+});

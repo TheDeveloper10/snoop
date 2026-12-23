@@ -1,0 +1,82 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { AgentSettings } from "../agents/AgentSettings";
+import { Phase } from "../pipeline/Phase";
+import type { RunContext } from "../pipeline/RunContext";
+import type { HtmlReportRenderer } from "../report/HtmlReportRenderer";
+import type { ReportData } from "../report/ReportData";
+import { AnalyzerPhase } from "./AnalyzerPhase";
+import { ContextCollectionPhase } from "./ContextCollectionPhase";
+import { CriticPhase } from "./CriticPhase";
+import { EntrypointDiscoveryPhase } from "./EntrypointDiscoveryPhase";
+import { LanguageDetectionPhase } from "./LanguageDetectionPhase";
+import { MergerPhase } from "./MergerPhase";
+import type { VerificationReport } from "./VerifierPhase";
+
+export interface ReportSummary {
+  reportPath: string;
+  findings: number;
+  highestSeverity: number | null;
+  notAnalyzedEntrypoints: number;
+}
+
+/** Phase 8: writes the HTML report with every verified finding, the most severe first. */
+export class ReportPhase extends Phase<VerificationReport, ReportSummary> {
+  readonly name = "Report";
+
+  constructor(
+    private readonly renderer: HtmlReportRenderer,
+    private readonly reportPath: string,
+    /** Shown in the report so a reader knows which models produced it. */
+    private readonly agents: Record<string, AgentSettings>,
+  ) {
+    super();
+  }
+
+  async run(verification: VerificationReport, run: RunContext): Promise<ReportSummary> {
+    const data = this.gatherData(verification, run);
+    mkdirSync(dirname(this.reportPath), { recursive: true });
+    writeFileSync(this.reportPath, this.renderer.render(data), "utf8");
+
+    return {
+      reportPath: this.reportPath,
+      findings: data.findings.length,
+      highestSeverity: data.findings[0]?.finding.severity ?? null,
+      notAnalyzedEntrypoints: data.notAnalyzed.length,
+    };
+  }
+
+  private gatherData({ reportable }: VerificationReport, run: RunContext): ReportData {
+    const codebase = run.outputs.of(LanguageDetectionPhase);
+    const catalog = run.outputs.of(EntrypointDiscoveryPhase);
+    const contexts = run.outputs.of(ContextCollectionPhase);
+    const analysis = run.outputs.of(AnalyzerPhase);
+    const critique = run.outputs.of(CriticPhase);
+    const merged = run.outputs.of(MergerPhase);
+
+    return {
+      runId: run.runId,
+      generatedAt: new Date(),
+      targets: codebase.targets,
+      languages: codebase.languages,
+      entrypoints: catalog.entrypoints,
+      findings: reportable,
+      notAnalyzed: [...contexts.skipped, ...analysis.failed],
+      statistics: {
+        sourceFiles: codebase.codeFiles.length,
+        entrypoints: catalog.entrypoints.length,
+        analyzedEntrypoints: analysis.analyses.length,
+        analyzerFindings: analysis.analyses.reduce((sum, { findings }) => sum + findings.length, 0),
+        acceptedByCritic: critique.accepted.length,
+        uniqueFindings: merged.findings.length,
+        reportedFindings: reportable.length,
+      },
+      agents: this.agents,
+    };
+  }
+
+  summarize({ reportPath, findings, notAnalyzedEntrypoints }: ReportSummary): string {
+    const skipped = notAnalyzedEntrypoints ? `, ${notAnalyzedEntrypoints} entrypoints not analyzed` : "";
+    return `${findings} findings${skipped} -> ${reportPath}`;
+  }
+}
