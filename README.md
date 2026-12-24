@@ -131,7 +131,7 @@ SELECT agent, COUNT(*) AS calls, SUM(cost_usd) AS cost FROM llm_calls WHERE run_
 ## Development
 
 ```sh
-bun test             # 120 tests, no network and no key needed
+bun test             # 121 tests, no network and no key needed
 bun run typecheck
 bun run build        # standalone executable in dist/
 ```

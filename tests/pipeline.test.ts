@@ -195,3 +195,11 @@ describe("Pipeline", () => {
     expect(published.some((event) => event.type === "phase-failed")).toBe(true);
   });
 });
+
+describe("SnoopDatabase", () => {
+  test("a write waits for a busy database file instead of failing at once", () => {
+    const database = new SnoopDatabase(":memory:");
+    expect(database.connection.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 30_000 });
+    database.close();
+  });
+});
