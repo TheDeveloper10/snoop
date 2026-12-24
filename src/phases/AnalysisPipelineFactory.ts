@@ -14,6 +14,7 @@ import { LlmEntrypointDetector } from "../discovery/LlmEntrypointDetector";
 import { RuleBasedEntrypointDetector } from "../discovery/RuleBasedEntrypointDetector";
 import { FindingFileResolver } from "../domain/FindingFileResolver";
 import { FindingIdentifier } from "../domain/FindingIdentifier";
+import { FindingTextSimilarity } from "../domain/FindingTextSimilarity";
 import { LanguageRegistry } from "../languages/LanguageRegistry";
 import type { LlmClient } from "../llm/LlmClient";
 import { Pipeline } from "../pipeline/Pipeline";
@@ -61,7 +62,7 @@ export class AnalysisPipelineFactory {
       .then(new AnalyzerPhase(new AnalyzerAgent(agents.analyzer, this.llm), new FindingFileResolver()))
       // The critic reviews every analysis as soon as it is ready, while the analyzer still works on the others.
       .thenWithoutWaiting(new CriticPhase(new CriticAgent(agents.critic, this.llm)))
-      .then(new MergerPhase(new FindingIdentifier(this.languages)))
+      .then(new MergerPhase(new FindingIdentifier(this.languages), new FindingTextSimilarity()))
       .then(new VerifierPhase(new VerifierAgent(agents.verifier, this.llm)))
       .then(new ReportPhase(new HtmlReportRenderer(), reportPath, agents));
   }

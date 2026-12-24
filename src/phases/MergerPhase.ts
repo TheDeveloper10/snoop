@@ -1,6 +1,7 @@
 import type { CandidateFinding, Finding, FindingLocation, MergedFinding } from "../domain/Finding";
-import { areRelatedGroups } from "../domain/FindingGroup";
 import type { FindingIdentifier } from "../domain/FindingIdentifier";
+import type { FindingTextSimilarity } from "../domain/FindingTextSimilarity";
+import { joinConnected } from "../domain/joinConnected";
 import { Phase } from "../pipeline/Phase";
 import type { RunContext } from "../pipeline/RunContext";
 import type { CriticReport } from "./CriticPhase";
@@ -14,10 +15,11 @@ export interface MergedFindings {
 }
 
 /**
- * Two reports with related groups are the same flaw only when they share at least this part of
- * their lines. Less than that is usually a second problem in the same function.
+ * Two reports at the same lines are the same flaw when their texts are at least this alike.
+ * Measured on 54 pairs of a real run: reports of two different flaws at the same lines stayed
+ * under 0.37, reports of one flaw were above 0.5.
  */
-const MIN_SHARED_LINES = 0.5;
+const SAME_FLAW_SIMILARITY = 0.45;
 
 /** All reports with one identifier, the best one first. */
 interface IdentityGroup {
@@ -31,10 +33,10 @@ interface IdentityGroup {
  *
  * 1. Every report gets a line-independent identifier; reports with the same identifier are one flaw.
  * 2. Two identifiers are one flaw when their reports point at the same lines of the same file and
- *    their groups are equal or related (see `areRelatedGroups`). This catches the flaw one agent
- *    filed as "missing-authentication" and another as "missing-authorization".
+ *    describe them with the same words (see `FindingTextSimilarity`). This catches the flaw one
+ *    agent filed as "missing-authentication" and another as "missing-authorization".
  *
- * Reports at the same lines with unrelated groups stay apart: one function can hold a missing
+ * Reports at the same lines with different texts stay apart: one function can hold a missing
  * permission check and a broken query.
  *
  * No model is involved: this phase is fully deterministic.
@@ -42,7 +44,10 @@ interface IdentityGroup {
 export class MergerPhase extends Phase<CriticReport, MergedFindings> {
   readonly name = "Merger";
 
-  constructor(private readonly identifier: FindingIdentifier) {
+  constructor(
+    private readonly identifier: FindingIdentifier,
+    private readonly similarity: FindingTextSimilarity,
+  ) {
     super();
   }
 
@@ -59,7 +64,10 @@ export class MergerPhase extends Phase<CriticReport, MergedFindings> {
       .map(([identity, candidates]): IdentityGroup => ({ identity, candidates: this.bestFirst(candidates) }))
       .sort((left, right) => left.identity.localeCompare(right.identity));
 
-    const findings = this.joinSameFlaws(groups).map((flaw): MergedFinding => {
+    // Each identifier is compared by its best report.
+    const flaws = joinConnected(groups, (first, second) => this.isSameFlaw(first.candidates[0].finding, second.candidates[0].finding));
+
+    const findings = flaws.map((flaw): MergedFinding => {
       // The most severe report survives and gives the finding its identifier.
       const candidates = this.bestFirst(flaw.flatMap((group) => group.candidates));
       const survivor = candidates[0];
@@ -83,42 +91,20 @@ export class MergerPhase extends Phase<CriticReport, MergedFindings> {
     );
   }
 
-  /** Puts identifiers that describe the same flaw together. Each identifier is compared by its best report. */
-  private joinSameFlaws(groups: IdentityGroup[]): IdentityGroup[][] {
-    // flawOf[i] is the index of the flaw that group i belongs to.
-    const flawOf = groups.map((_, index) => index);
-    for (let later = 1; later < groups.length; later++) {
-      for (let earlier = 0; earlier < later; earlier++) {
-        if (flawOf[earlier] === flawOf[later]) continue;
-        if (!this.isSameFlaw(groups[earlier].candidates[0].finding, groups[later].candidates[0].finding)) continue;
-        const absorbed = flawOf[later];
-        for (let index = 0; index < flawOf.length; index++) if (flawOf[index] === absorbed) flawOf[index] = flawOf[earlier];
-      }
-    }
-
-    const flaws = new Map<number, IdentityGroup[]>();
-    groups.forEach((group, index) => flaws.set(flawOf[index], [...(flaws.get(flawOf[index]) ?? []), group]));
-    return [...flaws.values()];
-  }
-
   private isSameFlaw(first: Finding, second: Finding): boolean {
-    if (first.location.file !== second.location.file) return false;
-    const shared = this.sharedLines(first.location, second.location);
-    if (shared === 0) return false;
-    if (first.group === second.group) return true;
-    return areRelatedGroups(first.group, second.group) && shared >= MIN_SHARED_LINES;
+    return (
+      first.location.file === second.location.file &&
+      this.haveSharedLines(first.location, second.location) &&
+      this.similarity.between(first, second) >= SAME_FLAW_SIMILARITY
+    );
   }
 
-  /** Which part of the lines of two reports is the same: 0 (nothing, or lines unknown) to 1 (exactly the same lines). */
-  private sharedLines(first: FindingLocation, second: FindingLocation): number {
+  /** False when the lines of one of the reports are unknown. */
+  private haveSharedLines(first: FindingLocation, second: FindingLocation): boolean {
     const firstLines = this.lineRange(first);
     const secondLines = this.lineRange(second);
-    if (!firstLines || !secondLines) return 0;
-
-    const shared = Math.min(firstLines.end, secondLines.end) - Math.max(firstLines.start, secondLines.start) + 1;
-    if (shared <= 0) return 0;
-    const covered = Math.max(firstLines.end, secondLines.end) - Math.min(firstLines.start, secondLines.start) + 1;
-    return shared / covered;
+    if (!firstLines || !secondLines) return false;
+    return firstLines.start <= secondLines.end && secondLines.start <= firstLines.end;
   }
 
   private lineRange({ startLine, endLine }: FindingLocation): { start: number; end: number } | null {
