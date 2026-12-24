@@ -1,7 +1,7 @@
 import type { CandidateFinding, Finding, FindingLocation, MergedFinding } from "../domain/Finding";
 import type { FindingIdentifier } from "../domain/FindingIdentifier";
 import type { FindingTextSimilarity } from "../domain/FindingTextSimilarity";
-import { joinConnected } from "../domain/joinConnected";
+import { joinAllAlike } from "../domain/joinAllAlike";
 import { Phase } from "../pipeline/Phase";
 import type { RunContext } from "../pipeline/RunContext";
 import type { CriticReport } from "./CriticPhase";
@@ -37,7 +37,12 @@ interface IdentityGroup {
  *    agent filed as "missing-authentication" and another as "missing-authorization".
  *
  * Reports at the same lines with different texts stay apart: one function can hold a missing
- * permission check and a broken query.
+ * permission check and a broken query. Step 2 removes findings, so it is careful:
+ *
+ * - Two identifiers that one analysis reported side by side are never joined. An analyzer lists
+ *   each flaw once, so it saw two flaws: an SQL injection and an XSS through the same parameter.
+ * - Every identifier of a merged finding must match every other one. A and C are not joined
+ *   through B when A and C alone do not match.
  *
  * No model is involved: this phase is fully deterministic.
  */
@@ -64,8 +69,7 @@ export class MergerPhase extends Phase<CriticReport, MergedFindings> {
       .map(([identity, candidates]): IdentityGroup => ({ identity, candidates: this.bestFirst(candidates) }))
       .sort((left, right) => left.identity.localeCompare(right.identity));
 
-    // Each identifier is compared by its best report.
-    const flaws = joinConnected(groups, (first, second) => this.isSameFlaw(first.candidates[0].finding, second.candidates[0].finding));
+    const flaws = joinAllAlike(groups, (first, second) => this.isSameFlaw(first, second));
 
     const findings = flaws.map((flaw): MergedFinding => {
       // The most severe report survives and gives the finding its identifier.
@@ -91,12 +95,21 @@ export class MergerPhase extends Phase<CriticReport, MergedFindings> {
     );
   }
 
-  private isSameFlaw(first: Finding, second: Finding): boolean {
+  /** Each identifier is compared by its best report. */
+  private isSameFlaw(first: IdentityGroup, second: IdentityGroup): boolean {
+    const [firstReport, secondReport]: Finding[] = [first.candidates[0].finding, second.candidates[0].finding];
     return (
-      first.location.file === second.location.file &&
-      this.haveSharedLines(first.location, second.location) &&
-      this.similarity.between(first, second) >= SAME_FLAW_SIMILARITY
+      !this.wereReportedTogether(first, second) &&
+      firstReport.location.file === secondReport.location.file &&
+      this.haveSharedLines(firstReport.location, secondReport.location) &&
+      this.similarity.between(firstReport, secondReport) >= SAME_FLAW_SIMILARITY
     );
+  }
+
+  /** True when the analysis of one entrypoint reported both identifiers. */
+  private wereReportedTogether(first: IdentityGroup, second: IdentityGroup): boolean {
+    const entrypointIds = new Set(first.candidates.map((candidate) => candidate.entrypointId));
+    return second.candidates.some((candidate) => entrypointIds.has(candidate.entrypointId));
   }
 
   /** False when the lines of one of the reports are unknown. */

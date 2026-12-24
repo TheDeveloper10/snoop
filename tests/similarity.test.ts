@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FindingTextSimilarity } from "../src/domain/FindingTextSimilarity";
+import { joinAllAlike } from "../src/domain/joinAllAlike";
 import { joinConnected } from "../src/domain/joinConnected";
 import { findingWith } from "./support/findings";
 
@@ -70,5 +71,22 @@ describe("joinConnected", () => {
 
   test("gives no sets for no items", () => {
     expect(joinConnected([], closeNumbers)).toEqual([]);
+  });
+});
+
+describe("joinAllAlike", () => {
+  const closeNumbers = (first: number, second: number) => Math.abs(first - second) <= 1;
+
+  test("joins only items that all belong together: nothing is joined through another item", () => {
+    // 1 and 3 both belong with 2, but not with each other.
+    expect(joinAllAlike([1, 2, 3, 10, 11, 20], closeNumbers)).toEqual([[1, 2], [3], [10, 11], [20]]);
+  });
+
+  test("keeps the order of the items, in the sets and between them", () => {
+    expect(joinAllAlike([5, 20, 6, 21, 4], closeNumbers)).toEqual([[5, 6], [20, 21], [4]]);
+  });
+
+  test("gives no sets for no items", () => {
+    expect(joinAllAlike([], closeNumbers)).toEqual([]);
   });
 });

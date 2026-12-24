@@ -34,6 +34,7 @@ code { background: var(--code); padding: 1px 5px; border-radius: 4px; font: 13px
 .severity { color: var(--band); border: 1px solid var(--band); border-radius: 999px; padding: 1px 12px; font-size: 14px; white-space: nowrap; }
 .tags { margin: 8px 0 4px; }
 .tag { display: inline-block; background: var(--code); color: var(--muted); border-radius: 4px; padding: 0 8px; font-size: 13px; margin-right: 6px; }
+.tag.unconfirmed { background: none; color: var(--high); border: 1px solid var(--high); }
 dl { margin: 12px 0 0; }
 dt { font-weight: 600; margin-top: 10px; }
 dd { margin: 2px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -45,6 +46,7 @@ summary { cursor: pointer; color: var(--muted); }
 .other-place { border-left: 4px solid var(--band); padding-left: 12px; }
 .other-place > summary { color: var(--text); }
 .other-place > summary .severity { margin-right: 6px; }
+.other-place > summary .tag { margin: 0 0 0 6px; }
 table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; margin: 12px 0; }
 th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 600; }

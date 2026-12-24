@@ -47,7 +47,8 @@ Answer "confirmed" only when steps 1-4 hold with the code you can see. Answer "r
 
 ${CHECKS_IN_CALLERS}
 When a finding says such a check is missing in a model class or helper function and you cannot see the code that calls it, answer "rejected". Do not confirm it with a note that the caller is unknown.
-When the check is missing in the handler where the request arrives, a router or framework you cannot see is not a reason to reject.
+When the check is missing in the handler where the request arrives, a router or framework that the code does not name is not a reason to reject.
+When the handler names code that can hold the check and you cannot read the body of that code, answer "rejected" and name that code in your reason.
 
 ${HOW_TO_READ_CODE}
 

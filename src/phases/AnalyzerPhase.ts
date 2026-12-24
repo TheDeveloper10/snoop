@@ -1,7 +1,7 @@
 import type { AnalyzerAgent, AnalyzerAnswer } from "../agents/AnalyzerAgent";
 import type { Codebase } from "../domain/Codebase";
 import type { EntrypointContext } from "../domain/EntrypointContext";
-import { normalizeSeverity, type CandidateFinding, type RejectedFinding } from "../domain/Finding";
+import { normalizeSeverity, type CandidateFinding } from "../domain/Finding";
 import type { FindingFileResolver } from "../domain/FindingFileResolver";
 import { StreamingPhase } from "../pipeline/Phase";
 import type { RunContext } from "../pipeline/RunContext";
@@ -13,8 +13,6 @@ import { LanguageDetectionPhase } from "./LanguageDetectionPhase";
 export interface EntrypointAnalysis {
   entrypointId: string;
   findings: CandidateFinding[];
-  /** Findings that point at a file that is not part of the analyzed code. They go no further. */
-  dropped: RejectedFinding[];
 }
 
 export interface AnalyzerReport {
@@ -67,35 +65,32 @@ export class AnalyzerPhase extends StreamingPhase<CollectedContexts, EntrypointA
   }
 
   /**
-   * Gives every finding an id like "EP-003/F2" and a severity inside 1-10, and makes sure it points
-   * at a real file: a path the model wrote slightly wrong is corrected, an invented one drops the finding.
+   * Gives every finding an id like "EP-003/F2" and a severity inside 1-10, and corrects a file path
+   * that the model wrote slightly wrong.
+   *
+   * A finding whose path fits no file is not removed here. Losing a real finding is worse than
+   * passing a wrong one on: the critic and the verifier read the code and reject what is not there.
    */
   private toAnalysis(context: EntrypointContext, answer: AnalyzerAnswer, codebase: Codebase, run: RunContext): EntrypointAnalysis {
     const entrypointId = context.entrypoint.id;
     const filesRead = context.files.map(({ file }) => file);
-    const analysis: EntrypointAnalysis = { entrypointId, findings: [], dropped: [] };
 
-    answer.findings.forEach((reported, index) => {
+    const findings = answer.findings.map((reported, index): CandidateFinding => {
       const id = `${entrypointId}/F${index + 1}`;
-      const finding = { ...reported, severity: normalizeSeverity(reported.severity) };
-      const file = this.fileResolver.resolve(reported.location.file, filesRead, codebase);
-      if (!file) {
-        const reason = `It points at "${reported.location.file}", which is not a file of the analyzed code.`;
-        analysis.dropped.push({ id, finding, reason });
-        run.step(`Dropped ${id} "${reported.title}": ${reason}`);
-        return;
-      }
-      analysis.findings.push({ id, entrypointId, finding: { ...finding, location: { ...finding.location, file: file.path } } });
+      const writtenPath = reported.location.file;
+      const file = this.fileResolver.resolve(writtenPath, filesRead, codebase);
+      // Every change of a path is logged, so a wrong correction can be found later.
+      if (!file) run.step(`${id} "${reported.title}" points at "${writtenPath}", which fits no file of the analyzed code. It goes on as it is.`);
+      else if (file.path !== writtenPath) run.step(`${id}: the file "${writtenPath}" was read as "${file.path}".`);
+
+      const location = { ...reported.location, file: file?.path ?? writtenPath };
+      return { id, entrypointId, finding: { ...reported, severity: normalizeSeverity(reported.severity), location } };
     });
-    return analysis;
+    return { entrypointId, findings };
   }
 
   summarize({ analyses, failed }: AnalyzerReport): string {
-    const count = (pick: (analysis: EntrypointAnalysis) => unknown[]) => analyses.reduce((sum, analysis) => sum + pick(analysis).length, 0);
-    const dropped = count((analysis) => analysis.dropped);
-    return (
-      `${count((analysis) => analysis.findings)} possible findings in ${analyses.length} entrypoints, ${failed.length} entrypoints failed` +
-      (dropped ? `, ${dropped} findings dropped (unknown file)` : "")
-    );
+    const findings = analyses.reduce((sum, analysis) => sum + analysis.findings.length, 0);
+    return `${findings} possible findings in ${analyses.length} entrypoints, ${failed.length} entrypoints failed`;
   }
 }

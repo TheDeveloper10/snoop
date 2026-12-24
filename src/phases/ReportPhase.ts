@@ -72,7 +72,6 @@ export class ReportPhase extends Phase<VerificationReport, ReportSummary> {
         sourceFiles: codebase.codeFiles.length,
         entrypoints: catalog.entrypoints.length,
         analyzedEntrypoints: analysis.analyses.length,
-        coveredEntrypoints: contexts.covered.length,
         analyzerFindings: analysis.analyses.reduce((sum, { findings }) => sum + findings.length, 0),
         acceptedByCritic: critique.accepted.length,
         uniqueFindings: merged.findings.length,

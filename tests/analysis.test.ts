@@ -122,7 +122,7 @@ function scriptedModel(): FakeLlmClient {
       return {
         reviews: findings.map((finding) => ({
           findingId: finding.findingId,
-          verdict: finding.title === styleComplaint.title ? "reject" : "keep",
+          verdict: [styleComplaint.title, flawInInventedFile.title].includes(finding.title) ? "reject" : "keep",
           reason: "Checked against the code.",
           severity: finding.title === sqlInjection.title ? 8 : finding.severity,
           exploitation: finding.exploitation,
@@ -179,20 +179,13 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
     ]);
   });
 
-  test("a database layer that other entrypoints reach is not analyzed on its own", () => {
-    const { covered } = phaseOutput("Context collection");
-    expect(covered.map((entry: any) => entry.entrypoint.file)).toEqual([
-      "go-orders/internal/store/order_store.go",
-      "java-accounts/src/main/java/com/shop/accounts/repository/AccountRepository.java",
-      "php-reviews/app/Repositories/ReviewRepository.php",
-      "ts-catalog/src/db/productRepository.ts",
-    ]);
-    for (const { entrypoint, coveredBy } of covered) {
-      expect(entrypoint.kind).toBe("database");
-      expect(coveredBy.length).toBeGreaterThan(0);
-      expect(model.requestsOf("analyzer").some((request) => request.trace.subject === entrypoint.id)).toBe(false);
+  test("a database layer is analyzed on its own, also when other entrypoints reach it", () => {
+    const { entrypoints } = phaseOutput("Entrypoint discovery");
+    const layers = entrypoints.filter((entrypoint: any) => entrypoint.kind === "database");
+    expect(layers.length).toBeGreaterThan(0);
+    for (const layer of layers) {
+      expect(model.requestsOf("analyzer").some((request) => request.trace.subject === layer.id)).toBe(true);
     }
-    expect(report).toContain("4 database layers were checked as part of the entrypoints that use them.");
   });
 
   test("the analyzer gets the entrypoint as JSON and the code with line numbers", () => {
@@ -208,23 +201,30 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
     expect(summary.notAnalyzedEntrypoints).toBe(1);
   });
 
-  test("a finding in an invented file is dropped, and a path that is written slightly wrong is corrected", () => {
-    const { analyses } = phaseOutput("Analyzer");
-    const dropped = analyses.flatMap((analysis: any) => analysis.dropped);
-    expect(dropped.map((entry: any) => [entry.finding.title, entry.reason])).toEqual([
-      [flawInInventedFile.title, 'It points at "go-orders/internal/store/ghost_store.go", which is not a file of the analyzed code.'],
-    ]);
-    expect(model.requestsOf("critic").some((request) => userPromptOf(request).includes(flawInInventedFile.title))).toBe(false);
-
-    const sqlInjections = analyses.flatMap((analysis: any) => analysis.findings).filter((entry: any) => entry.finding.title === sqlInjection.title);
+  test("a path that is written slightly wrong is corrected, and the correction is logged", () => {
+    const candidates = phaseOutput("Analyzer").analyses.flatMap((analysis: any) => analysis.findings);
+    const sqlInjections = candidates.filter((entry: any) => entry.finding.title === sqlInjection.title);
     expect(sqlInjections.every((entry: any) => entry.finding.location.file === "go-orders/internal/store/order_store.go")).toBe(true);
-    // The command injection keeps the id of its place in the model's answer, also when the finding before it was dropped.
-    expect(analyses.flatMap((analysis: any) => analysis.findings).find((entry: any) => entry.finding.title === commandInjection.title).id).toEndWith("/F3");
+
+    const steps = events.flatMap((event) => (event.type === "step" ? [event.message] : []));
+    expect(steps.filter((step) => step.includes("was read as"))).toEqual([
+      expect.stringMatching(/^EP-\d+\/F1: the file "internal\\store\\order_store\.go:20" was read as "go-orders\/internal\/store\/order_store\.go"\.$/),
+    ]);
+  });
+
+  test("a finding in a file that does not exist is not removed: the critic gets it and decides", () => {
+    const candidates = phaseOutput("Analyzer").analyses.flatMap((analysis: any) => analysis.findings);
+    const invented = candidates.find((entry: any) => entry.finding.title === flawInInventedFile.title);
+    expect(invented.finding.location.file).toBe("go-orders/internal/store/ghost_store.go");
+    expect(model.requestsOf("critic").some((request) => userPromptOf(request).includes(flawInInventedFile.title))).toBe(true);
+
+    const steps = events.flatMap((event) => (event.type === "step" ? [event.message] : []));
+    expect(steps).toContainEqual(expect.stringContaining('points at "go-orders/internal/store/ghost_store.go", which fits no file of the analyzed code'));
   });
 
   test("the critic rejects weak findings and corrects severities", () => {
     const { accepted, rejected } = phaseOutput("Critic");
-    expect(rejected.map((entry: any) => entry.finding.title)).toEqual([styleComplaint.title]);
+    expect(rejected.map((entry: any) => entry.finding.title).sort()).toEqual([flawInInventedFile.title, styleComplaint.title]);
     expect(accepted.filter((entry: any) => entry.finding.title === sqlInjection.title).every((entry: any) => entry.finding.severity === 8)).toBe(true);
   });
 
@@ -235,8 +235,8 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
       "github.com/vulnerable-shop/orders/internal/store/orderstore/findbyownerandstatus/sql-injection",
       "github.com/vulnerable-shop/orders/internal/service/orderservice/cancel/race-condition",
     ]);
-    expect(duplicatesRemoved).toBe(4); // the SQL injection was reported from five entrypoints, once with a sloppy path
-    expect(findings[1].entrypointIds).toHaveLength(5);
+    expect(duplicatesRemoved).toBe(5); // the SQL injection was reported from six entrypoints, once with a sloppy path
+    expect(findings[1].entrypointIds).toHaveLength(6);
   });
 
   test("the verifier takes the final decision", () => {
@@ -311,10 +311,10 @@ describe("snoop analyse, other settings", () => {
 
   test("an entrypoint whose context is too large is skipped and flagged, not analyzed", async () => {
     const { summary, model, phaseOutput, report } = await analyse("rules", configWith({ maxContextTokens: 700 }));
-    const { contexts, skipped, covered } = phaseOutput("Context collection");
+    const { contexts, skipped } = phaseOutput("Context collection");
 
     expect(skipped.length).toBeGreaterThan(0);
-    expect(contexts.length + skipped.length + covered.length).toBe(25);
+    expect(contexts.length + skipped.length).toBe(25);
     const analyzedEntrypoints = new Set(model.requestsOf("analyzer").map((request) => request.trace.subject));
     expect(analyzedEntrypoints.size).toBe(contexts.length);
     expect(skipped[0].reason).toContain("too large");
@@ -354,7 +354,7 @@ describe("snoop analyse, other settings", () => {
     const command = new AnalyseCommand(configWith(), () => brokenModel, { handle: () => {} });
     const attempt = command.execute({ targets: [SAMPLE_PROJECT], strategy: "rules", reportPath: join(workFolder, "never.html") });
 
-    expect(attempt).rejects.toThrow("The analyzer failed for all 21 entrypoints. First error: HTTP 401: bad key");
+    expect(attempt).rejects.toThrow("The analyzer failed for all 25 entrypoints. First error: HTTP 401: bad key");
     await attempt.catch(() => {});
   });
 

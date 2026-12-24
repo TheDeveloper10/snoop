@@ -127,7 +127,14 @@ ${cards}
   private renderProblem({ finding: verified, otherPlaces }: ReportedProblem, position: number, data: ReportData): string {
     const { finding } = verified;
     const band = bandOf(finding.severity);
-    const confidence = verified.confidence ? `<span class="tag">confidence: ${verified.confidence}</span>` : "";
+    const places = [verified, ...otherPlaces];
+    const unconfirmed = places.filter((place) => place.status === "unverified").length;
+    // With one place, the tag of that place says it already.
+    const placeTags =
+      otherPlaces.length > 0
+        ? `<span class="tag">${plural(places.length, "place")}</span>` +
+          (unconfirmed > 0 ? `<span class="tag unconfirmed">${plural(unconfirmed, "place")} not confirmed</span>` : "")
+        : "";
 
     return `  <article class="finding ${band.cssClass}" id="finding-${position}">
     <div class="finding-head">
@@ -137,22 +144,32 @@ ${cards}
     <p class="tags">
       <span class="tag">${finding.kind === "vulnerability" ? "security vulnerability" : "bug"}</span>
       <span class="tag">${escapeHtml(finding.group)}</span>
-      ${confidence}
-      ${otherPlaces.length > 0 ? `<span class="tag">${plural(otherPlaces.length + 1, "place")}</span>` : ""}
+      ${this.renderCheckTags(verified)}
+      ${placeTags}
     </p>
     ${this.renderDetails(verified, data)}
     ${this.renderOtherPlaces(otherPlaces, data)}
   </article>`;
   }
 
-  /** The other places of a problem, closed at first: the reader has just read the same problem above. */
+  /** What the final check said about one finding. Shown wherever the finding is listed, also on a closed place. */
+  private renderCheckTags(verified: VerifiedFinding): string {
+    const confidence = verified.confidence ? `<span class="tag">confidence: ${verified.confidence}</span>` : "";
+    const unconfirmed = verified.status === "unverified" ? `<span class="tag unconfirmed">not confirmed</span>` : "";
+    return confidence + unconfirmed;
+  }
+
+  /**
+   * The other places of a problem, closed at first: the reader has just read the same problem above.
+   * What differs per place stays visible on the closed line: severity, confidence, and a failed final check.
+   */
   private renderOtherPlaces(otherPlaces: VerifiedFinding[], data: ReportData): string {
     if (otherPlaces.length === 0) return "";
     const places = otherPlaces
       .map((verified) => {
         const { finding } = verified;
         return `<details class="other-place ${bandOf(finding.severity).cssClass}">
-        <summary><span class="severity"><strong>${finding.severity}</strong>/10</span><code>${escapeHtml(this.placeOf(verified))}</code> ${escapeHtml(finding.title)}</summary>
+        <summary><span class="severity"><strong>${finding.severity}</strong>/10</span><code>${escapeHtml(this.placeOf(verified))}</code> ${escapeHtml(finding.title)} ${this.renderCheckTags(verified)}</summary>
         ${this.renderDetails(verified, data)}
       </details>`;
       })
@@ -160,7 +177,7 @@ ${cards}
 
     return `<div class="other-places">
       <h4>The same problem at ${plural(otherPlaces.length, "other place")}</h4>
-      <p class="meta">Each place was checked on its own and has its own severity. Open a place to read its details.</p>
+      <p class="meta">Each place went through the final check on its own and has its own severity and confidence. Open a place to read its details.</p>
       ${places}
     </div>`;
   }
@@ -253,13 +270,6 @@ ${cards}
       })
       .join("\n      ");
 
-    const { statistics } = data;
-    const layers = statistics.coveredEntrypoints;
-    const covered =
-      layers > 0
-        ? ` ${plural(layers, "database layer")} ${layers === 1 ? "was" : "were"} checked as part of the entrypoints that use ${layers === 1 ? "it" : "them"}.`
-        : "";
-
     return `<section>
   <h2>About this run</h2>
   <div class="columns">
@@ -276,7 +286,7 @@ ${cards}
       </tbody>
     </table>
   </div>
-  <p class="meta">${plural(statistics.analyzedEntrypoints, "entrypoint")} of ${statistics.entrypoints} analyzed.${covered}
+  <p class="meta">${plural(data.statistics.analyzedEntrypoints, "entrypoint")} of ${data.statistics.entrypoints} analyzed.
   Every step, model question and model answer of this run is stored in the database under run id <code>${escapeHtml(data.runId)}</code>.</p>
 </section>`;
   }

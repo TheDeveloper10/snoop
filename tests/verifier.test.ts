@@ -107,9 +107,12 @@ describe("the rule about checks in callers", () => {
     for (const prompt of prompts) {
       expect(prompt).toContain("# Checks that can be in a caller");
       expect(prompt).toContain("when its callers are not in the files, a missing check is not proven");
-      expect(prompt).toContain("Do not suppose a hidden check in a router or framework that is not in the files.");
+      expect(prompt).toContain("Do not suppose a hidden check in a router or framework that the code does not name.");
+      expect(prompt).toContain("the body of that code is not in the files, the check is unknown. It is not proven to be missing.");
+      expect(prompt).toContain("Such a file is a handler whatever kind its entrypoint has; it has no caller.");
     }
     expect(prompts[2]).toContain('you cannot see the code that calls it, answer "rejected"');
-    expect(prompts[2]).toContain("a router or framework you cannot see is not a reason to reject");
+    expect(prompts[2]).toContain("a router or framework that the code does not name is not a reason to reject");
+    expect(prompts[2]).toContain('you cannot read the body of that code, answer "rejected" and name that code in your reason');
   });
 });

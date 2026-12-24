@@ -45,12 +45,14 @@ describe("FindingIdentifier", () => {
 });
 
 describe("MergerPhase", () => {
-  function runMerger(accepted: CandidateFinding[]) {
+  function runMerger(accepted: CandidateFinding[], similarity = new FindingTextSimilarity()) {
     const events = new RunEventBus();
     const run = new RunContext("test-run", events, new AgentPool(1, events));
     run.outputs.provide(LanguageDetectionPhase, codebase);
-    return new MergerPhase(identifier, new FindingTextSimilarity()).run({ accepted, rejected: [], unreviewedEntrypointIds: [] }, run);
+    return new MergerPhase(identifier, similarity).run({ accepted, rejected: [], unreviewedEntrypointIds: [] }, run);
   }
+  /** For this one every two texts are alike by a fixed number. */
+  const similarityOf = (value: number) => ({ between: () => value }) as unknown as FindingTextSimilarity;
 
   test("keeps one finding per identifier: the most severe one, and remembers every entrypoint", async () => {
     const merged = await runMerger([
@@ -128,6 +130,62 @@ describe("MergerPhase", () => {
     ]);
     expect(merged.duplicatesRemoved).toBe(0);
     expect(merged.findings).toHaveLength(2);
+  });
+
+  test("texts are the same story from a similarity of 0.45", async () => {
+    const reports = [
+      report("EP-001/F1", { group: "missing-authorization", location: { startLine: 40, endLine: 44 } }),
+      report("EP-002/F1", { group: "privilege-escalation", location: { startLine: 40, endLine: 49 } }),
+    ];
+    expect((await runMerger(reports, similarityOf(0.45))).findings).toHaveLength(1);
+    expect((await runMerger(reports, similarityOf(0.44))).findings).toHaveLength(2);
+  });
+
+  /** Two vulnerabilities through one parameter: the texts share most of their words. */
+  const sqlThroughName = {
+    title: "SQL injection in search through the name parameter",
+    description: "The name parameter of the search request is put into the SQL text without escaping.",
+    group: "sql-injection" as const,
+  };
+  const xssThroughName = {
+    title: "Reflected XSS in search through the name parameter",
+    description: "The name parameter of the search request is put into the HTML page without escaping.",
+    group: "cross-site-scripting" as const,
+  };
+
+  test("two alike reports of one analysis are two flaws: the analyzer listed them side by side", async () => {
+    const lines = { startLine: 10, endLine: 24 };
+    expect(new FindingTextSimilarity().between(findingWith(sqlThroughName), findingWith(xssThroughName))).toBeGreaterThan(0.45);
+
+    const merged = await runMerger([
+      report("EP-001/F1", { ...sqlThroughName, location: lines }),
+      report("EP-001/F2", { ...xssThroughName, location: lines }),
+    ]);
+    expect(merged.duplicatesRemoved).toBe(0);
+    expect(merged.findings.map((finding) => finding.finding.group).sort()).toEqual(["cross-site-scripting", "sql-injection"]);
+  });
+
+  test("they stay two flaws when a second analysis reports one of them again", async () => {
+    const lines = { startLine: 10, endLine: 24 };
+    const merged = await runMerger([
+      report("EP-001/F1", { ...sqlThroughName, location: lines }),
+      report("EP-001/F2", { ...xssThroughName, location: lines }),
+      report("EP-002/F1", { ...sqlThroughName, location: lines }),
+    ]);
+    expect(merged.findings.map((finding) => finding.candidateIds).sort()).toEqual([["EP-001/F1", "EP-002/F1"], ["EP-001/F2"]]);
+  });
+
+  test("two reports that share no line are not joined through a third report that spans both", async () => {
+    const merged = await runMerger(
+      [
+        report("EP-001/F1", { group: "missing-authentication", location: { startLine: 10, endLine: 12 } }),
+        report("EP-002/F1", { group: "missing-authorization", location: { startLine: 10, endLine: 40 } }),
+        report("EP-003/F1", { group: "privilege-escalation", location: { startLine: 38, endLine: 40 } }),
+      ],
+      similarityOf(1),
+    );
+    expect(merged.findings).toHaveLength(2);
+    expect(merged.findings.map((finding) => finding.candidateIds)).not.toContainEqual(expect.arrayContaining(["EP-001/F1", "EP-003/F1"]));
   });
 
   test("the same story at other lines is another place, not a duplicate", async () => {

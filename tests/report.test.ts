@@ -7,6 +7,8 @@ import { SimilarFindingGrouper } from "../src/report/SimilarFindingGrouper";
 import { findingWith } from "./support/findings";
 
 const grouper = new SimilarFindingGrouper(new FindingTextSimilarity());
+/** A grouper for which every two texts are alike by a fixed number. */
+const grouperWithSimilarity = (value: number) => new SimilarFindingGrouper({ between: () => value } as unknown as FindingTextSimilarity);
 
 const verified = (finding: Finding): VerifiedFinding => ({
   identity: `${finding.location.file}/${finding.group}`,
@@ -65,6 +67,11 @@ describe("SimilarFindingGrouper", () => {
     );
     expect(grouper.group([users, noRoleCheck])).toHaveLength(2);
   });
+
+  test("texts are one problem from a similarity of 0.55", () => {
+    expect(grouperWithSimilarity(0.55).group([users, cards])).toHaveLength(1);
+    expect(grouperWithSimilarity(0.54).group([users, cards])).toHaveLength(2);
+  });
 });
 
 describe("HtmlReportRenderer", () => {
@@ -82,7 +89,6 @@ describe("HtmlReportRenderer", () => {
         sourceFiles: 10,
         entrypoints: 4,
         analyzedEntrypoints: 4,
-        coveredEntrypoints: 0,
         analyzerFindings: 9,
         acceptedByCritic: 7,
         uniqueFindings: findings.length,
@@ -113,6 +119,28 @@ describe("HtmlReportRenderer", () => {
     const html = render([sqlInjection, users, cards, decks]);
     expect(html).toContain('<div class="tile high"><span class="count">2</span>');
     expect(html).toContain('<div class="tile medium"><span class="count">2</span>');
+  });
+
+  test("a closed place still shows its own confidence, and that its final check failed", () => {
+    const unsure: VerifiedFinding = { ...cards, confidence: "low" };
+    const unchecked: VerifiedFinding = { ...decks, status: "unverified", confidence: null, verifierNote: "The verifier agent failed: timeout" };
+    const html = render([users, unsure, unchecked]);
+
+    const closedLines = [...html.matchAll(/<summary><span class="severity">.*<\/summary>/g)].map(([line]) => line);
+    expect(closedLines).toHaveLength(2);
+    expect(closedLines[0]).toContain('<span class="tag">confidence: low</span>');
+    expect(closedLines[0]).not.toContain("not confirmed");
+    expect(closedLines[1]).toContain('<span class="tag unconfirmed">not confirmed</span>');
+    // The head of the entry says it too, next to the confidence of the first place.
+    expect(html).toContain('<span class="tag">confidence: high</span>');
+    expect(html).toContain('<span class="tag">3 places</span><span class="tag unconfirmed">1 place not confirmed</span>');
+  });
+
+  test("a single finding whose final check failed is marked as not confirmed", () => {
+    const html = render([{ ...users, status: "unverified", confidence: null, verifierNote: "The verifier agent failed: timeout" }]);
+    expect(html).toContain('<span class="tag unconfirmed">not confirmed</span>');
+    expect(html).toContain("The final check failed for this problem, so it is not confirmed.");
+    expect(html).not.toContain("place not confirmed");
   });
 
   test("says nothing about places when every problem is found once", () => {

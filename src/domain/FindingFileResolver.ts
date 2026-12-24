@@ -17,17 +17,22 @@ export class FindingFileResolver {
     const exact = codebase.fileAt(reportedPath);
     if (exact) return exact;
 
-    const path = this.normalize(reportedPath);
+    const cleaned = this.clean(reportedPath);
+    // "/home/me/shop/src/a.ts" or "c:/work/shop/src/a.ts": the start is outside the analyzed code.
+    const startsOutside = /^([a-z]:)?\//.test(cleaned);
+    const path = cleaned.replace(/^([a-z]:)?(\.?\/)+/, "");
     if (path === "") return undefined;
-    const fileName = path.slice(path.lastIndexOf("/") + 1);
 
     // From the strictest reading of the path to the loosest. Each one must fit exactly one file.
     const readings: Array<(candidate: string) => boolean> = [
       (candidate) => candidate === path,
-      // A folder too many at the start ("/home/me/shop/src/a.ts"), or some missing ("src/a.ts" for "shop/src/a.ts").
-      (candidate) => path.endsWith(`/${candidate}`) || candidate.endsWith(`/${path}`),
-      // A folder left out in the middle: only the file name is still right.
-      (candidate) => candidate.slice(candidate.lastIndexOf("/") + 1) === fileName,
+      // Folders too many at the start. For a file without a folder this is only believed of a path
+      // from outside: "config/index.php" does not mean "index.php".
+      (candidate) => path.endsWith(`/${candidate}`) && (candidate.includes("/") || startsOutside),
+      // Folders missing at the start: "src/a.ts" for "shop/src/a.ts".
+      (candidate) => candidate.endsWith(`/${path}`),
+      // Folders left out anywhere: "shop/sql/procedures.sql" for "shop/sql/decks/procedures.sql".
+      (candidate) => this.isShortened(path, candidate),
     ];
 
     for (const fits of readings) {
@@ -41,13 +46,37 @@ export class FindingFileResolver {
     return undefined;
   }
 
-  /** "./Src\\Api\\users.ts:12-20" -> "src/api/users.ts" */
-  private normalize(path: string): string {
+  /**
+   * True when `path` is `candidate` with some folders left out: the file name is the same and every
+   * folder that is written is a folder of the candidate, in the same order. A path with other
+   * folders ("vendor/lib/auth.php" for "app/helpers/auth.php") names another file.
+   */
+  private isShortened(path: string, candidate: string): boolean {
+    const written = path.split("/");
+    const real = candidate.split("/");
+    if (written.pop() !== real.pop()) return false;
+
+    let next = 0;
+    for (const folder of written) {
+      next = real.indexOf(folder, next) + 1;
+      if (next === 0) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Lower case, forward slashes, and nothing around the path: no quotes and no line numbers.
+   * "`Src\\Api\\users.ts:12:5`", "src/api/users.ts#L12-L20" and "src/api/users.ts (lines 12-20)" -> "src/api/users.ts"
+   */
+  private clean(path: string): string {
     return path
       .trim()
+      .replace(/^[`'"]+|[`'"]+$/g, "")
       .replaceAll("\\", "/")
-      .replace(/:\d+(-\d+)?$/, "")
-      .replace(/^(\.?\/)+/, "")
+      .replace(/\s*\((lines?\s*)?\d+(\s*-\s*\d+)?\)$/i, "")
+      .replace(/#L\d+(-L?\d+)?$/i, "")
+      .replace(/(:\d+){1,2}(-\d+)?$/, "")
+      .trim()
       .toLowerCase();
   }
 }

@@ -33,7 +33,9 @@ export class FindingTextSimilarity {
     const counts = new Map<string, number>();
     for (const word of `${title} ${description}`.toLowerCase().split(/[^a-z0-9_]+/)) {
       if (word.length < 3 || COMMON_WORDS.has(word)) continue;
-      // "checks", "checked" and "checking" are one word.
+      // "checks", "checked" and "checking" are one word. The rule is crude on purpose ("pass" and "passes"
+      // stay two words): a fuller rule was measured on the same pairs as the thresholds and told
+      // one flaw from two flaws less well, because it also makes different texts more alike.
       const stem = word.replace(/(ing|ed|es|s)$/, "");
       counts.set(stem, (counts.get(stem) ?? 0) + 1);
     }
