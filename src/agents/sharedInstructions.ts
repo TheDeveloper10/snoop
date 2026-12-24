@@ -9,6 +9,17 @@ export const HOW_TO_READ_CODE = `
 - Every code line starts with its line number, like "12| code". The number and the bar are not part of the code.
 `.trim();
 
+/** Stops the most common false alarm: "this function checks no permission", said about code whose callers were never read. */
+export const CHECKS_IN_CALLERS = `
+# Checks that can be in a caller
+A login check, a permission check or an ownership check does not have to be in the function that touches the data. Often it is in the code that calls this function: a controller, a middleware, a route guard.
+- A missing login, permission or ownership check is a flaw only when the files show the whole path, from the place where the request arrives to the faulty statement, and no check is on that path.
+- The request arrives at the handler of an entrypoint: a controller action, a route function, a command. The path starts there. Count the checks that the files show on it: in the handler, in its class (constructor, parent classes), in the middleware or guards set for it. When there is none, the check is missing. Do not suppose a hidden check in a router or framework that is not in the files.
+- A "database" entrypoint is different: it is a repository or model class, and the request does not arrive there. You see the class, but not the code that calls it. A method of it that does not check who the user is, is not a flaw by itself: when its callers are not in the files, a missing check is not proven. The same holds for every helper function that other code calls.
+- A file that runs by itself when it is requested or started (a script, a page) has no caller. A check that is missing there is missing.
+- This rule is only about missing checks. Flaws inside the function itself (injection, a wrong query, a wrong condition) do not depend on the caller.
+`.trim();
+
 /** The report is read by people with intermediate English, so every agent writes that way from the start. */
 export const HOW_TO_WRITE = `
 # How to write

@@ -3,7 +3,7 @@ import type { EntrypointContext } from "../domain/EntrypointContext";
 import type { CandidateFinding } from "../domain/Finding";
 import { Agent } from "./Agent";
 import { PromptBuilder } from "./PromptBuilder";
-import { HOW_TO_READ_CODE, HOW_TO_WRITE, SEVERITY_SCALE } from "./sharedInstructions";
+import { CHECKS_IN_CALLERS, HOW_TO_READ_CODE, HOW_TO_WRITE, SEVERITY_SCALE } from "./sharedInstructions";
 
 export interface CriticInput {
   context: EntrypointContext;
@@ -49,6 +49,9 @@ ${HOW_TO_READ_CODE}
 - It is about style, missing tests, performance or general advice, not about a concrete flaw.
 - It repeats another finding in the list. Keep the better one and reject the other.
 - The input that is needed cannot come from outside (for example a constant, or a value only the server sets).
+- It says a login, permission or ownership check is missing in a model class or helper function, but the code that calls it is not in the files (see below).
+
+${CHECKS_IN_CALLERS}
 
 # When to keep a finding
 Keep it when you can follow the path in the code from the input to the faulty statement, even when the analyzer's text is imperfect.

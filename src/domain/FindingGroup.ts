@@ -50,3 +50,19 @@ export const FINDING_GROUPS = [
 ] as const;
 
 export type FindingGroup = (typeof FINDING_GROUPS)[number];
+
+/**
+ * Groups that agents use for one and the same flaw. One agent calls a route without a role check
+ * "missing-authentication", the next one "missing-authorization"; a wrong query is a "logic-error"
+ * for one and a "data-integrity" problem for the other.
+ */
+const RELATED_GROUPS: FindingGroup[][] = [
+  ["missing-authentication", "broken-authentication", "missing-authorization", "privilege-escalation"],
+  ["weak-cryptography", "insecure-randomness"],
+  ["logic-error", "data-integrity"],
+];
+
+/** True for two different groups that can name the same flaw. */
+export function areRelatedGroups(first: FindingGroup, second: FindingGroup): boolean {
+  return RELATED_GROUPS.some((related) => related.includes(first) && related.includes(second));
+}

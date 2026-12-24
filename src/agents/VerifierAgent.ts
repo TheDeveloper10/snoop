@@ -4,7 +4,7 @@ import type { ContextFile } from "../domain/EntrypointContext";
 import type { MergedFinding } from "../domain/Finding";
 import { Agent } from "./Agent";
 import { PromptBuilder } from "./PromptBuilder";
-import { HOW_TO_READ_CODE, HOW_TO_WRITE, SEVERITY_SCALE } from "./sharedInstructions";
+import { CHECKS_IN_CALLERS, HOW_TO_READ_CODE, HOW_TO_WRITE, SEVERITY_SCALE } from "./sharedInstructions";
 
 export interface VerifierInput {
   finding: MergedFinding;
@@ -44,6 +44,10 @@ Decide if the finding goes into the report. Do your own check from zero: do not 
 4. Try the exploitation steps in your head. Would they work against this code as written?
 
 Answer "confirmed" only when steps 1-4 hold with the code you can see. Answer "rejected" when the flaw is not there, is blocked, or rests on a guess about code you cannot see.
+
+${CHECKS_IN_CALLERS}
+When a finding says such a check is missing in a model class or helper function and you cannot see the code that calls it, answer "rejected". Do not confirm it with a note that the caller is unknown.
+When the check is missing in the handler where the request arrives, a router or framework you cannot see is not a reason to reject.
 
 ${HOW_TO_READ_CODE}
 

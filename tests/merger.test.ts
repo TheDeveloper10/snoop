@@ -66,4 +66,77 @@ describe("MergerPhase", () => {
     expect(sqlInjection.entrypointIds).toEqual(["EP-006", "EP-002"]);
     expect(sqlInjection.candidateIds).toEqual(["EP-006/F1", "EP-002/F1"]);
   });
+
+  /** Two reports of one flaw in OrderHandler.Export, as two agents would file them. */
+  const report = (id: string, finding: NonNullable<Parameters<typeof findingWith>[0]>): CandidateFinding => ({
+    id,
+    entrypointId: id.split("/")[0],
+    finding: findingWith({
+      ...finding,
+      location: { file: "go-orders/internal/api/order_handler.go", className: "OrderHandler", method: "Export", ...finding.location },
+    }),
+  });
+
+  test("related groups at mostly the same lines are one flaw", async () => {
+    const merged = await runMerger([
+      report("EP-001/F1", { group: "missing-authorization", severity: 6, title: "No role check", location: { startLine: 40, endLine: 44 } }),
+      report("EP-002/F1", { group: "missing-authentication", severity: 8, title: "No login check", location: { startLine: 40, endLine: 49 } }),
+    ]);
+
+    expect(merged.duplicatesRemoved).toBe(1);
+    expect(merged.findings).toHaveLength(1);
+    expect(merged.findings[0].finding.title).toBe("No login check");
+    expect(merged.findings[0].identity).toEndWith("/orderhandler/export/missing-authentication");
+    expect(merged.findings[0].entrypointIds).toEqual(["EP-002", "EP-001"]);
+    expect(merged.findings[0].candidateIds).toEqual(["EP-002/F1", "EP-001/F1"]);
+  });
+
+  test("related groups that share only a few lines are two flaws", async () => {
+    const merged = await runMerger([
+      report("EP-001/F1", { group: "logic-error", title: "Wrong interval", location: { startLine: 60, endLine: 60 } }),
+      report("EP-002/F1", { group: "data-integrity", title: "Row deleted before the check", location: { startLine: 27, endLine: 67 } }),
+    ]);
+    expect(merged.findings.map((finding) => finding.finding.title).sort()).toEqual(["Row deleted before the check", "Wrong interval"]);
+  });
+
+  test("unrelated groups stay two flaws, also at exactly the same lines", async () => {
+    const merged = await runMerger([
+      report("EP-001/F1", { group: "missing-authorization", title: "No owner check", location: { startLine: 40, endLine: 49 } }),
+      report("EP-001/F2", { group: "input-validation", title: "Empty update builds invalid SQL", location: { startLine: 40, endLine: 49 } }),
+    ]);
+    expect(merged.duplicatesRemoved).toBe(0);
+    expect(merged.findings).toHaveLength(2);
+  });
+
+  test("the same group at overlapping lines is one flaw, whatever function name the model wrote", async () => {
+    const merged = await runMerger([
+      report("EP-001/F1", { location: { startLine: 52, endLine: 52 } }),
+      report("EP-002/F1", { location: { method: null, className: null, startLine: 50, endLine: 58 } }),
+      report("EP-003/F1", { title: "Another query, further down", location: { method: "List", startLine: 90, endLine: 92 } }),
+    ]);
+    expect(merged.findings.map((finding) => finding.candidateIds)).toContainEqual(["EP-002/F1", "EP-001/F1"]);
+    expect(merged.findings).toHaveLength(2);
+  });
+
+  test("reports without line numbers are only merged by identifier", async () => {
+    const merged = await runMerger([
+      report("EP-001/F1", { group: "missing-authorization", location: { startLine: null, endLine: null } }),
+      report("EP-002/F1", { group: "missing-authentication", location: { startLine: null, endLine: null } }),
+    ]);
+    expect(merged.findings).toHaveLength(2);
+  });
+
+  test("the result does not depend on the order in which reports arrive", async () => {
+    const reports = [
+      report("EP-001/F1", { group: "missing-authorization", severity: 6, location: { startLine: 40, endLine: 44 } }),
+      report("EP-002/F1", { group: "missing-authentication", severity: 8, location: { startLine: 40, endLine: 49 } }),
+      report("EP-003/F1", { group: "privilege-escalation", severity: 7, location: { startLine: 41, endLine: 46 } }),
+      report("EP-004/F1", { group: "input-validation", severity: 3, location: { startLine: 40, endLine: 49 } }),
+    ];
+    const forwards = await runMerger(reports);
+    const backwards = await runMerger([...reports].reverse());
+
+    expect(forwards.findings.map((finding) => finding.identity)).toEqual(backwards.findings.map((finding) => finding.identity));
+    expect(forwards.findings.map((finding) => finding.candidateIds)).toEqual([["EP-002/F1", "EP-003/F1", "EP-001/F1"], ["EP-004/F1"]]);
+  });
 });

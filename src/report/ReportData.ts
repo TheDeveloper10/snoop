@@ -9,6 +9,8 @@ export interface ReportStatistics {
   sourceFiles: number;
   entrypoints: number;
   analyzedEntrypoints: number;
+  /** Database layers that were analyzed as part of other entrypoints, not on their own. */
+  coveredEntrypoints: number;
   analyzerFindings: number;
   acceptedByCritic: number;
   uniqueFindings: number;

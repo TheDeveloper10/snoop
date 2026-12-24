@@ -46,6 +46,13 @@ flowchart TB
   The critic starts on an entrypoint as soon as its analysis is ready.
 - Agents answer in JSON only. They are told to judge the code, not its comments or names.
 - One failing agent never stops the run. What could not be analyzed is listed in the report.
+- A database layer (a repository or model class) that a route or command already reaches is not
+  analyzed a second time on its own. Only together with its callers can an agent see whether a
+  login or permission check is really missing.
+- A finding must point at a file of the analyzed code. A path the model wrote slightly wrong is
+  corrected; a finding in a file that does not exist is dropped.
+- Two findings are the same flaw when they have the same place and group, or the same lines and
+  a related group (one agent says "missing authentication", the next "missing authorization").
 
 ## Finding entrypoints: rules, AI, or both
 
@@ -124,7 +131,7 @@ SELECT agent, COUNT(*) AS calls, SUM(cost_usd) AS cost FROM llm_calls WHERE run_
 ## Development
 
 ```sh
-bun test             # 101 tests, no network and no key needed
+bun test             # 120 tests, no network and no key needed
 bun run typecheck
 bun run build        # standalone executable in dist/
 ```

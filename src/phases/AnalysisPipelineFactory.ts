@@ -12,6 +12,7 @@ import type { EntrypointDetector } from "../discovery/EntrypointDetector";
 import { EntrypointDetectorChain } from "../discovery/EntrypointDetectorChain";
 import { LlmEntrypointDetector } from "../discovery/LlmEntrypointDetector";
 import { RuleBasedEntrypointDetector } from "../discovery/RuleBasedEntrypointDetector";
+import { FindingFileResolver } from "../domain/FindingFileResolver";
 import { FindingIdentifier } from "../domain/FindingIdentifier";
 import { LanguageRegistry } from "../languages/LanguageRegistry";
 import type { LlmClient } from "../llm/LlmClient";
@@ -57,7 +58,7 @@ export class AnalysisPipelineFactory {
     return Pipeline.startingWith(new LanguageDetectionPhase(new CodebaseLoader(this.languages.supportedLanguages)))
       .then(new EntrypointDiscoveryPhase(this.createEntrypointDetector(strategy)))
       .then(new ContextCollectionPhase(this.createContextCollector(strategy), maxContextTokens))
-      .then(new AnalyzerPhase(new AnalyzerAgent(agents.analyzer, this.llm)))
+      .then(new AnalyzerPhase(new AnalyzerAgent(agents.analyzer, this.llm), new FindingFileResolver()))
       // The critic reviews every analysis as soon as it is ready, while the analyzer still works on the others.
       .thenWithoutWaiting(new CriticPhase(new CriticAgent(agents.critic, this.llm)))
       .then(new MergerPhase(new FindingIdentifier(this.languages)))

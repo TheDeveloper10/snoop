@@ -217,6 +217,13 @@ ${cards}
       })
       .join("\n      ");
 
+    const { statistics } = data;
+    const layers = statistics.coveredEntrypoints;
+    const covered =
+      layers > 0
+        ? ` ${plural(layers, "database layer")} ${layers === 1 ? "was" : "were"} checked as part of the entrypoints that use ${layers === 1 ? "it" : "them"}.`
+        : "";
+
     return `<section>
   <h2>About this run</h2>
   <div class="columns">
@@ -233,7 +240,7 @@ ${cards}
       </tbody>
     </table>
   </div>
-  <p class="meta">${plural(data.statistics.analyzedEntrypoints, "entrypoint")} of ${data.statistics.entrypoints} analyzed.
+  <p class="meta">${plural(statistics.analyzedEntrypoints, "entrypoint")} of ${statistics.entrypoints} analyzed.${covered}
   Every step, model question and model answer of this run is stored in the database under run id <code>${escapeHtml(data.runId)}</code>.</p>
 </section>`;
   }
