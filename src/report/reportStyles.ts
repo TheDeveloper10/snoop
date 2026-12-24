@@ -40,6 +40,11 @@ dd { margin: 2px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 dd ul { margin: 0; padding-left: 20px; white-space: normal; }
 details { margin-top: 12px; }
 summary { cursor: pointer; color: var(--muted); }
+.other-places { margin-top: 16px; padding-top: 4px; border-top: 1px solid var(--line); }
+.other-places h4 { font-size: 16px; margin: 12px 0 0; }
+.other-place { border-left: 4px solid var(--band); padding-left: 12px; }
+.other-place > summary { color: var(--text); }
+.other-place > summary .severity { margin-right: 6px; }
 table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; margin: 12px 0; }
 th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 600; }

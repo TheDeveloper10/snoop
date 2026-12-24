@@ -53,8 +53,10 @@ flowchart TB
   corrected; a finding in a file that does not exist is dropped.
 - Two findings are the same flaw when they have the same place and group, or when they point at
   the same lines and describe them with the same words (one agent files it as "missing
-  authentication", the next as "missing authorization"). Only one of them is kept. Words and
-  lines are compared; no model is asked.
+  authentication", the next as "missing authorization"). Only one of them is kept.
+- The same problem at several places (seven scripts without a login check) is one entry in the
+  report, with every place listed. Nothing is removed there: each place is verified on its own.
+  Both rules compare words and lines; no model is asked.
 
 ## Finding entrypoints: rules, AI, or both
 
@@ -133,7 +135,7 @@ SELECT agent, COUNT(*) AS calls, SUM(cost_usd) AS cost FROM llm_calls WHERE run_
 ## Development
 
 ```sh
-bun test             # 129 tests, no network and no key needed
+bun test             # 136 tests, no network and no key needed
 bun run typecheck
 bun run build        # standalone executable in dist/
 ```

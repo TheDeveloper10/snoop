@@ -19,6 +19,7 @@ import { LanguageRegistry } from "../languages/LanguageRegistry";
 import type { LlmClient } from "../llm/LlmClient";
 import { Pipeline } from "../pipeline/Pipeline";
 import { HtmlReportRenderer } from "../report/HtmlReportRenderer";
+import { SimilarFindingGrouper } from "../report/SimilarFindingGrouper";
 import { CodebaseLoader } from "../workspace/CodebaseLoader";
 import { AnalyzerPhase } from "./AnalyzerPhase";
 import { ContextCollectionPhase } from "./ContextCollectionPhase";
@@ -55,6 +56,7 @@ export class AnalysisPipelineFactory {
 
   create(strategy: Strategy, reportPath: string): Pipeline<AnalysisRequest, ReportSummary> {
     const { agents, maxContextTokens } = this.config;
+    const similarity = new FindingTextSimilarity();
 
     return Pipeline.startingWith(new LanguageDetectionPhase(new CodebaseLoader(this.languages.supportedLanguages)))
       .then(new EntrypointDiscoveryPhase(this.createEntrypointDetector(strategy)))
@@ -62,9 +64,9 @@ export class AnalysisPipelineFactory {
       .then(new AnalyzerPhase(new AnalyzerAgent(agents.analyzer, this.llm), new FindingFileResolver()))
       // The critic reviews every analysis as soon as it is ready, while the analyzer still works on the others.
       .thenWithoutWaiting(new CriticPhase(new CriticAgent(agents.critic, this.llm)))
-      .then(new MergerPhase(new FindingIdentifier(this.languages), new FindingTextSimilarity()))
+      .then(new MergerPhase(new FindingIdentifier(this.languages), similarity))
       .then(new VerifierPhase(new VerifierAgent(agents.verifier, this.llm)))
-      .then(new ReportPhase(new HtmlReportRenderer(), reportPath, agents));
+      .then(new ReportPhase(new HtmlReportRenderer(), new SimilarFindingGrouper(similarity), reportPath, agents));
   }
 
   private createEntrypointDetector(strategy: Strategy): EntrypointDetector {

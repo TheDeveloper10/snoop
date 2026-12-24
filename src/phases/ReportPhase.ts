@@ -5,6 +5,7 @@ import { Phase } from "../pipeline/Phase";
 import type { RunContext } from "../pipeline/RunContext";
 import type { HtmlReportRenderer } from "../report/HtmlReportRenderer";
 import type { ReportData } from "../report/ReportData";
+import type { SimilarFindingGrouper } from "../report/SimilarFindingGrouper";
 import { AnalyzerPhase } from "./AnalyzerPhase";
 import { ContextCollectionPhase } from "./ContextCollectionPhase";
 import { CriticPhase } from "./CriticPhase";
@@ -20,12 +21,16 @@ export interface ReportSummary {
   notAnalyzedEntrypoints: number;
 }
 
-/** Phase 8: writes the HTML report with every verified finding, the most severe first. */
+/**
+ * Phase 8: writes the HTML report with every verified finding, the most severe first.
+ * A problem that was found at several places is shown as one entry with all its places.
+ */
 export class ReportPhase extends Phase<VerificationReport, ReportSummary> {
   readonly name = "Report";
 
   constructor(
     private readonly renderer: HtmlReportRenderer,
+    private readonly grouper: SimilarFindingGrouper,
     private readonly reportPath: string,
     /** Shown in the report so a reader knows which models produced it. */
     private readonly agents: Record<string, AgentSettings>,
@@ -61,6 +66,7 @@ export class ReportPhase extends Phase<VerificationReport, ReportSummary> {
       languages: codebase.languages,
       entrypoints: catalog.entrypoints,
       findings: reportable,
+      problems: this.grouper.group(reportable),
       notAnalyzed: [...contexts.skipped, ...analysis.failed],
       statistics: {
         sourceFiles: codebase.codeFiles.length,
