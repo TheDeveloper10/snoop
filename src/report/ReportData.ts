@@ -3,6 +3,8 @@ import type { AnalysisTarget, LanguageShare } from "../domain/Codebase";
 import type { Entrypoint } from "../domain/Entrypoint";
 import type { VerifiedFinding } from "../domain/Finding";
 import type { NotAnalyzedEntrypoint } from "../phases/ContextCollectionPhase";
+import type { RunUsage } from "../storage/RunUsageRepository";
+import type { CodeExcerpt } from "./CodeExcerpt";
 
 /** How many findings were left after each phase. */
 export interface ReportStatistics {
@@ -15,6 +17,12 @@ export interface ReportStatistics {
   reportedFindings: number;
 }
 
+/** A finding as the report shows it: together with the code it points at. */
+export interface ReportedFinding extends VerifiedFinding {
+  /** null when the place is unknown or its file was not loaded. */
+  code: CodeExcerpt | null;
+}
+
 /** Everything the report shows. */
 export interface ReportData {
   runId: string;
@@ -23,9 +31,11 @@ export interface ReportData {
   languages: LanguageShare[];
   entrypoints: Entrypoint[];
   /** Most severe first. */
-  findings: VerifiedFinding[];
+  findings: ReportedFinding[];
   notAnalyzed: NotAnalyzedEntrypoint[];
   statistics: ReportStatistics;
   /** Agent name -> models and effort used. */
   agents: Record<string, AgentSettings>;
+  /** Time and model usage of the phases before the report. */
+  usage: RunUsage;
 }

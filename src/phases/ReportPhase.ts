@@ -4,7 +4,9 @@ import type { AgentSettings } from "../agents/AgentSettings";
 import { Phase } from "../pipeline/Phase";
 import type { RunContext } from "../pipeline/RunContext";
 import type { HtmlReportRenderer } from "../report/HtmlReportRenderer";
+import { excerptOf } from "../report/CodeExcerpt";
 import type { ReportData } from "../report/ReportData";
+import type { RunUsageRepository } from "../storage/RunUsageRepository";
 import { AnalyzerPhase } from "./AnalyzerPhase";
 import { ContextCollectionPhase } from "./ContextCollectionPhase";
 import { CriticPhase } from "./CriticPhase";
@@ -29,6 +31,8 @@ export class ReportPhase extends Phase<VerificationReport, ReportSummary> {
     private readonly reportPath: string,
     /** Shown in the report so a reader knows which models produced it. */
     private readonly agents: Record<string, AgentSettings>,
+    /** Where the time and the cost of the run are read from. */
+    private readonly usage: RunUsageRepository,
   ) {
     super();
   }
@@ -60,7 +64,7 @@ export class ReportPhase extends Phase<VerificationReport, ReportSummary> {
       targets: codebase.targets,
       languages: codebase.languages,
       entrypoints: catalog.entrypoints,
-      findings: reportable,
+      findings: reportable.map((finding) => ({ ...finding, code: excerptOf(finding.finding.location, codebase) })),
       notAnalyzed: [...contexts.skipped, ...analysis.failed],
       statistics: {
         sourceFiles: codebase.codeFiles.length,
@@ -72,6 +76,7 @@ export class ReportPhase extends Phase<VerificationReport, ReportSummary> {
         reportedFindings: reportable.length,
       },
       agents: this.agents,
+      usage: this.usage.usageOf(run.runId),
     };
   }
 

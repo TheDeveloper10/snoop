@@ -217,6 +217,15 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
     expect(report).not.toContain(weakGuess.title);
   });
 
+  test("the report shows the code a finding points at and what the run took", () => {
+    // The SQL injection is at lines 20-21 of order_store.go.
+    expect(report).toContain('<span class="line marked"><span class="no">20</span>');
+    expect(report).toContain("FROM orders WHERE owner_id = $1 AND status = &#39;&quot; + status");
+    // Three verifier calls of the scripted model, each priced at $0.001.
+    expect(report).toMatch(/Verifier<\/th>\s*<td class="number">[^<]+<\/td>\s*<td class="number">3<\/td>[\s\S]*?<td class="number">\$0\.003<\/td>/);
+    expect(report).not.toMatch(/<th scope="row">Report</);
+  });
+
   test("every phase input and output is stored", () => {
     const phases = query("SELECT name, status, input_json, output_json FROM phase_runs ORDER BY position");
     expect(phases.map((phase) => phase.name)).toEqual([
