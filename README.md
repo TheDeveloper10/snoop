@@ -47,6 +47,23 @@ flowchart TB
 - Agents answer in JSON only. They are told to judge the code, not its comments or names.
 - One failing agent never stops the run. What could not be analyzed is listed in the report.
 
+## The report
+
+One HTML file. It needs no server and no network.
+
+![The report on a wide screen: filters, the list of problems and the selected problem](docs/screenshots/report-workbench.png)
+
+- On a wide screen it is a workbench: filters with counts on the left, the list of problems in the
+  middle, and the selected problem with its lines of code on the right.
+- You can search all text and mark each problem as *checked* or *not a problem*. These notes stay
+  in your browser. They are not written into the file.
+- Without JavaScript, and on paper, it is a plain document: summary, list, then one sheet per
+  problem. A filtered list prints only what the filter shows.
+- "About this run" shows how many possible problems each phase took away, and the time and cost
+  of every phase.
+
+The report contains lines of your source code, so share it as carefully as the code itself.
+
 ## Finding entrypoints: rules, AI, or both
 
 ```mermaid
