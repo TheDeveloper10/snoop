@@ -66,13 +66,17 @@ export class RunSection {
     const promptTokens = usage.phases.reduce((sum, phase) => sum + phase.promptTokens, 0);
     const completionTokens = usage.phases.reduce((sum, phase) => sum + phase.completionTokens, 0);
     // A provider that reports no prices leaves every cost empty; a sum of nothing must not read as "$0".
+    // A run that asked no model at all did cost nothing.
     const priced = usage.phases.filter((phase) => phase.costUsd !== null);
-    const cost = priced.length > 0 ? formatCost(priced.reduce((sum, phase) => sum + (phase.costUsd ?? 0), 0)) : "not reported by the provider";
+    const cost = priced.length > 0 || calls === 0 ? formatCost(priced.reduce((sum, phase) => sum + (phase.costUsd ?? 0), 0)) : "not reported by the provider";
+
+    // A phase that started before the phase above it had ended worked at the same time.
+    const alongsideOf = (index: number) => (index > 0 && usage.phases[index].startedAt < usage.phases[index - 1].finishedAt ? usage.phases[index - 1] : null);
 
     const rows = usage.phases
       .map((phase, index) => {
-        const previous = usage.phases[index - 1];
-        const alongside = previous && phase.startedAt < previous.finishedAt ? `<span class="sub">at the same time as ${escapeHtml(previous.phase)}</span>` : "";
+        const previous = alongsideOf(index);
+        const alongside = previous ? `<span class="sub">at the same time as ${escapeHtml(previous.phase)}</span>` : "";
         return `<tr>
       <th scope="row">${escapeHtml(phase.phase)}${alongside}</th>
       <td class="number">${formatDuration(phase.finishedAt.getTime() - phase.startedAt.getTime())}</td>
@@ -85,8 +89,8 @@ export class RunSection {
       .join("\n    ");
 
     const notes: string[] = [];
-    if (usage.phases.some((phase) => phase.calls === 0)) notes.push("A dash means the phase uses no model.");
-    if (usage.phases.some((phase, index) => index > 0 && phase.startedAt < usage.phases[index - 1].finishedAt)) {
+    if (usage.phases.some((phase) => phase.calls === 0)) notes.push("A dash means that the phase did not ask a model in this run.");
+    if (usage.phases.some((_, index) => alongsideOf(index) !== null)) {
       notes.push("Phases that work at the same time share the clock, so the times add up to more than the run time.");
     }
 

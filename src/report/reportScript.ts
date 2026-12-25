@@ -31,38 +31,54 @@ export const REPORT_SCRIPT = `
       row: row,
       article: article,
       link: row.querySelector('a'),
+      heading: article.querySelector('h3'),
       mark: row.querySelector('.mark'),
       noteButtons: [].slice.call(article.querySelectorAll('button[data-note]')),
       key: row.getAttribute('data-key'),
-      // The row has the title, the place and the group; the list below the title has all other text.
-      text: (row.textContent + ' ' + article.querySelector('dl').textContent).toLowerCase()
+      text: (row.textContent + ' ' + textOf(article)).toLowerCase()
     };
   });
 
-  var notes = readNotes();
+  var notes = storedNotes() || {};
+  var canStore = true;
   var picked = {};      // facet name -> list of the values that are switched on
   var query = '';
   var selected = null;
 
-  function readNotes() {
+  // All text of a problem's sheet. The note buttons are left out: their labels are the same on every sheet.
+  function textOf(article) {
+    return [].slice.call(article.children)
+      .filter(function (part) { return !part.classList.contains('note-box'); })
+      .map(function (part) { return part.textContent; })
+      .join(' ');
+  }
+
+  // Null when the storage cannot be read.
+  function storedNotes() {
     try {
       var stored = JSON.parse(localStorage.getItem(storageKey));
-      return stored && typeof stored === 'object' ? stored : {};
+      return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
     } catch (error) {
-      return {};
+      return null;
     }
   }
 
-  function saveNotes() {
+  // The report can be open in two tabs, so the stored notes are read again before one of them changes.
+  function setNote(item, note) {
+    if (canStore) notes = storedNotes() || notes;
+    if (note === 'open') delete notes[item.key]; else notes[item.key] = note;
     try {
       localStorage.setItem(storageKey, JSON.stringify(notes));
     } catch (error) {
-      // Storage can be switched off; the note then lives until the page is closed.
+      // Storage can be full or switched off; the notes then live until the page is closed.
+      canStore = false;
     }
   }
 
+  // Anything else that got into the storage counts as no note.
   function noteOf(item) {
-    return notes[item.key] || 'open';
+    var note = notes[item.key];
+    return note === 'checked' || note === 'wrong' ? note : 'open';
   }
 
   function valueOf(item, facet) {
@@ -82,6 +98,30 @@ export const REPORT_SCRIPT = `
       if (picked[facet].length > 0) return true;
     }
     return query !== '';
+  }
+
+  function clearFilters() {
+    picked = {};
+    query = '';
+    search.value = '';
+  }
+
+  function itemOf(element) {
+    for (var index = 0; index < items.length; index++) {
+      if (items[index].row === element || items[index].article === element) return items[index];
+    }
+    return null;
+  }
+
+  // The problem the address points at ("#problem-7"), or null.
+  function problemInAddress() {
+    var target = location.hash ? document.getElementById(location.hash.slice(1)) : null;
+    return target ? itemOf(target) : null;
+  }
+
+  // With a modifier key a link keeps its normal meaning, for example "open in a new tab".
+  function withModifier(event) {
+    return event.ctrlKey || event.metaKey || event.shiftKey;
   }
 
   function select(item, rememberInAddress) {
@@ -134,7 +174,8 @@ export const REPORT_SCRIPT = `
     section.classList.toggle('filtered', isFiltered());
     if (!selected || selected.row.hidden) {
       var following = leftItem ? visible.filter(function (item) { return items.indexOf(item) > items.indexOf(leftItem); }) : [];
-      select(following[0] || visible[0] || null, false);
+      // An address that names a problem goes on naming the one that is shown.
+      select(following[0] || visible[0] || null, problemInAddress() !== null);
     }
   }
 
@@ -145,17 +186,12 @@ export const REPORT_SCRIPT = `
     picked[facet] = values;
   }
 
-  function itemOf(element) {
-    for (var index = 0; index < items.length; index++) {
-      if (items[index].row === element || items[index].article === element) return items[index];
-    }
-    return null;
-  }
-
   function selectFromAddress() {
-    var target = location.hash ? document.getElementById(location.hash.slice(1)) : null;
-    var item = target ? itemOf(target) : null;
-    if (item && !item.row.hidden) select(item, false);
+    var item = problemInAddress();
+    if (!item || item.row.hidden) return;
+    select(item, false);
+    // The browser jumps to the sheet, which a wide screen always shows. The row can be far down the list.
+    if (wideScreen.matches) item.row.scrollIntoView({ block: 'nearest' });
   }
 
   section.addEventListener('click', function (event) {
@@ -168,23 +204,35 @@ export const REPORT_SCRIPT = `
     var noteButton = event.target.closest('button[data-note]');
     if (noteButton) {
       var noted = itemOf(noteButton.closest('.problem'));
-      var note = noteButton.getAttribute('data-note');
-      if (note === 'open') delete notes[noted.key]; else notes[noted.key] = note;
-      saveNotes();
+      setNote(noted, noteButton.getAttribute('data-note'));
       refresh(noted);
+      // A filter on the notes can take the problem out of the list, and the pressed button with it.
+      if (noted.row.hidden) (selected ? selected.heading : search).focus();
       return;
     }
     // On a narrow screen the link simply jumps to the problem further down the page.
     var row = event.target.closest('tr[data-problem]');
-    // With a modifier key the link keeps its normal meaning, for example "open in a new tab".
-    if (row && wideScreen.matches && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+    if (row && wideScreen.matches && !withModifier(event)) {
       event.preventDefault();
-      select(itemOf(row), true);
+      var opened = itemOf(row);
+      select(opened, true);
+      // Enter on the link is a click without a mouse. The keyboard goes on in the sheet, which
+      // comes after the whole list in the page: Tab would otherwise pass every row first.
+      if (event.detail === 0) opened.heading.focus();
     }
   });
 
-  // Arrow keys move through the list while a problem's link has the focus.
   section.addEventListener('keydown', function (event) {
+    // Escape in a sheet goes back to its row in the list.
+    if (event.key === 'Escape') {
+      var sheet = event.target.closest('.problem');
+      if (sheet) {
+        event.preventDefault();
+        itemOf(sheet).link.focus();
+      }
+      return;
+    }
+    // Arrow keys move through the list while a problem's link has the focus.
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     var row = event.target.closest('tr[data-problem]');
     if (!row) return;
@@ -202,31 +250,36 @@ export const REPORT_SCRIPT = `
   });
 
   clearButton.addEventListener('click', function () {
-    picked = {};
-    query = '';
-    search.value = '';
+    clearFilters();
     refresh();
+    // The button hides itself, so the keyboard goes on from the search field.
+    search.focus();
   });
 
   // The numbers in the summary are filters too: "Critical" shows the critical problems.
   document.addEventListener('click', function (event) {
     var shortcut = event.target.closest('a[data-pick-facet]');
-    if (!shortcut) return;
+    if (!shortcut || withModifier(event)) return;
     var facet = shortcut.getAttribute('data-pick-facet');
     var value = shortcut.getAttribute('data-pick-value');
     var exists = facetButtons.some(function (button) {
       return button.getAttribute('data-facet') === facet && button.getAttribute('data-value') === value;
     });
     if (!exists) return;
-    picked = {};
+    clearFilters();
     picked[facet] = [value];
-    query = '';
-    search.value = '';
+    refresh();
+  });
+
+  // Another tab of the same report changed the notes.
+  window.addEventListener('storage', function (event) {
+    if (event.key !== null && event.key !== storageKey) return;
+    notes = storedNotes() || notes;
     refresh();
   });
 
   window.addEventListener('hashchange', selectFromAddress);
-  refresh();
   selectFromAddress();
+  refresh();
 })();
 `;

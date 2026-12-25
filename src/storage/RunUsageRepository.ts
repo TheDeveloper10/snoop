@@ -1,4 +1,5 @@
 import type { LlmUsageTotals } from "../progress/RunEvent";
+import { LLM_USAGE_TOTALS_SQL } from "./LlmCallRepository";
 import type { SnoopDatabase } from "./SnoopDatabase";
 
 /** What one finished phase took: its time and its model calls. */
@@ -24,7 +25,10 @@ interface PhaseUsageRow extends LlmUsageTotals {
 export class RunUsageRepository {
   constructor(private readonly database: SnoopDatabase) {}
 
-  /** Only completed phases are returned: a phase that still runs (the one that asks, for example) has no end time yet. */
+  /**
+   * Only completed phases are returned: a phase that still runs (the one that asks, for example) has no end time yet.
+   * The calls are joined by run as well as by phase: the run has an index, so the calls of other runs are never read.
+   */
   usageOf(runId: string): RunUsage {
     const run = this.database.connection.query("SELECT started_at AS startedAt FROM runs WHERE id = ?").get(runId) as
       | { startedAt: string }
@@ -33,16 +37,12 @@ export class RunUsageRepository {
 
     const rows = this.database.connection
       .query(
-        `SELECT phase_runs.name                                     AS phase,
-                phase_runs.started_at                               AS startedAt,
-                phase_runs.finished_at                              AS finishedAt,
-                COUNT(llm_calls.id)                                 AS calls,
-                COALESCE(SUM(llm_calls.error IS NOT NULL), 0)       AS failedCalls,
-                COALESCE(SUM(llm_calls.prompt_tokens), 0)           AS promptTokens,
-                COALESCE(SUM(llm_calls.completion_tokens), 0)       AS completionTokens,
-                SUM(llm_calls.cost_usd)                             AS costUsd
+        `SELECT phase_runs.name        AS phase,
+                phase_runs.started_at  AS startedAt,
+                phase_runs.finished_at AS finishedAt,
+                ${LLM_USAGE_TOTALS_SQL}
            FROM phase_runs
-           LEFT JOIN llm_calls ON llm_calls.phase_run_id = phase_runs.id
+           LEFT JOIN llm_calls ON llm_calls.run_id = phase_runs.run_id AND llm_calls.phase_run_id = phase_runs.id
           WHERE phase_runs.run_id = ? AND phase_runs.status = 'completed'
           GROUP BY phase_runs.id
           ORDER BY phase_runs.position`,

@@ -1,20 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import type { VerifiedFinding } from "../src/domain/Finding";
 import { FINDING_FAMILIES, FINDING_GROUPS, familyOf } from "../src/domain/FindingGroup";
 import { excerptOf } from "../src/report/CodeExcerpt";
-import { HtmlReportRenderer } from "../src/report/HtmlReportRenderer";
-import type { ReportData, ReportedFinding } from "../src/report/ReportData";
+import { formatCost, formatDuration } from "../src/report/html";
 import { REPORT_SCRIPT } from "../src/report/reportScript";
 import { LlmCallRepository, type LlmCallRecord } from "../src/storage/LlmCallRepository";
 import { RunRepository } from "../src/storage/RunRepository";
-import { RunUsageRepository, type PhaseUsage } from "../src/storage/RunUsageRepository";
+import { RunUsageRepository } from "../src/storage/RunUsageRepository";
 import { SnoopDatabase } from "../src/storage/SnoopDatabase";
 import { codebaseOf } from "./support/codebase";
 import { findingWith } from "./support/findings";
-
-const ORDER_STORE = "go-orders/internal/store/order_store.go";
-/** Twelve lines: "line 1" to "line 12". */
-const codebase = codebaseOf({ [ORDER_STORE]: Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n") });
+import { ORDER_STORE, phase, renderReport as render, reportCodebase as codebase, reported } from "./support/report";
 
 function locationWith(startLine: number | null, endLine: number | null, file = ORDER_STORE) {
   return findingWith({ location: { file, startLine, endLine } }).location;
@@ -56,6 +51,39 @@ describe("excerptOf", () => {
     expect(first.text.endsWith("…")).toBe(true);
     expect(second.text).toBe("short");
   });
+
+  test("does not count the empty text after the last line break as a line", () => {
+    const closed = codebaseOf({ "src/closed.ts": "one\ntwo\n" });
+    expect(excerptOf(locationWith(1, 2, "src/closed.ts"), closed)?.lines.map((line) => line.text)).toEqual(["one", "two"]);
+    expect(excerptOf(locationWith(3, 3, "src/closed.ts"), closed)).toBeNull();
+  });
+
+  test("never cuts a character in two when it shortens a line", () => {
+    // The emoji is two code units and sits exactly on the cut.
+    const wide = codebaseOf({ "src/wide.ts": `${"x".repeat(239)}😀${"y".repeat(50)}` });
+    expect(excerptOf(locationWith(1, 1, "src/wide.ts"), wide)?.lines[0].text).toBe(`${"x".repeat(239)}…`);
+  });
+});
+
+describe("formatDuration and formatCost", () => {
+  test("round first and split after, so a time never reads \"1 min 60 s\"", () => {
+    expect(formatDuration(999)).toBe("less than 1 s");
+    expect(formatDuration(9_400)).toBe("9.4 s");
+    expect(formatDuration(59_940)).toBe("59.9 s");
+    expect(formatDuration(59_960)).toBe("1 min 0 s");
+    expect(formatDuration(119_600)).toBe("2 min 0 s");
+    expect(formatDuration(155_000)).toBe("2 min 35 s");
+    expect(formatDuration(3_599_600)).toBe("1 h 0 min");
+    expect(formatDuration(3_725_000)).toBe("1 h 2 min");
+  });
+
+  test("show small amounts with three decimals and never \"$1.000\"", () => {
+    expect(formatCost(0)).toBe("$0");
+    expect(formatCost(0.0004)).toBe("less than $0.001");
+    expect(formatCost(0.0271)).toBe("$0.027");
+    expect(formatCost(0.9996)).toBe("$1.00");
+    expect(formatCost(12.5)).toBe("$12.50");
+  });
 });
 
 describe("finding families", () => {
@@ -63,6 +91,13 @@ describe("finding families", () => {
     for (const group of FINDING_GROUPS) expect(FINDING_FAMILIES).toContain(familyOf(group));
     expect(familyOf("sql-injection")).toBe("Injection");
     expect(familyOf("logic-error")).toBe("Robustness");
+  });
+
+  test("the list of all groups is built from the families, each group once", () => {
+    expect(FINDING_GROUPS).toHaveLength(37);
+    expect(new Set(FINDING_GROUPS).size).toBe(37);
+    expect(FINDING_GROUPS[0]).toBe("sql-injection");
+    expect(FINDING_GROUPS.at(-1)).toBe("other");
   });
 });
 
@@ -109,50 +144,6 @@ describe("RunUsageRepository", () => {
   });
 });
 
-function reported(finding = findingWith(), overrides: Partial<VerifiedFinding> = {}): ReportedFinding {
-  const verified: VerifiedFinding = {
-    identity: `${finding.location.namespace}/${finding.location.className}/${finding.location.method}/${finding.group}`.toLowerCase(),
-    finding,
-    entrypointIds: ["EP-001"],
-    status: "confirmed",
-    confidence: "high",
-    verifierNote: "Traced the input to the statement.",
-    ...overrides,
-  };
-  return { ...verified, code: excerptOf(finding.location, codebase) };
-}
-
-function phase(name: string, startSecond: number, endSecond: number, usage: Partial<PhaseUsage> = {}): PhaseUsage {
-  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 10, 0, second));
-  return { phase: name, startedAt: at(startSecond), finishedAt: at(endSecond), calls: 0, failedCalls: 0, promptTokens: 0, completionTokens: 0, costUsd: null, ...usage };
-}
-
-function reportDataWith(overrides: Partial<ReportData> = {}): ReportData {
-  const findings = overrides.findings ?? [reported()];
-  return {
-    runId: "20260101-100000-abcd",
-    generatedAt: new Date(Date.UTC(2026, 0, 1, 10, 2, 35)),
-    targets: [{ label: "repo", directory: "/repo" }],
-    languages: [{ language: "Go", files: 1, bytes: 100, percent: 100, hasRules: true }],
-    entrypoints: [{ id: "EP-001", kind: "http", name: "GET /orders", file: "go-orders/internal/api/order_handler.go", line: 20, symbol: "List", registration: null, details: null, source: "rules", language: "Go" }],
-    findings,
-    notAnalyzed: [],
-    statistics: { sourceFiles: 1, entrypoints: 1, analyzedEntrypoints: 1, analyzerFindings: 70, acceptedByCritic: 58, uniqueFindings: 31, reportedFindings: findings.length },
-    agents: { analyzer: { models: ["test/analyzer"], effort: "high", temperature: null } },
-    usage: {
-      startedAt: new Date(Date.UTC(2026, 0, 1, 10, 0, 0)),
-      phases: [
-        phase("Language detection", 0, 0),
-        phase("Analyzer", 1, 80, { calls: 29, failedCalls: 1, promptTokens: 106715, completionTokens: 79283, costUsd: 0.0271 }),
-        phase("Critic", 5, 88, { calls: 28, promptTokens: 97175, completionTokens: 34086, costUsd: 0.0182 }),
-      ],
-    },
-    ...overrides,
-  };
-}
-
-const render = (overrides: Partial<ReportData> = {}) => new HtmlReportRenderer().render(reportDataWith(overrides));
-
 describe("HtmlReportRenderer", () => {
   const commandInjection = findingWith({
     title: "Command injection in export",
@@ -184,13 +175,13 @@ describe("HtmlReportRenderer", () => {
     const html = render({ findings: [reported(commandInjection), reported(), reported(slowLoop)] });
 
     expect(html).toContain(
-      'data-band="critical" data-kind="vulnerability" data-family="Injection" data-group="command-injection" data-folder="go-orders" data-check="confirmed-high"',
+      'data-band="critical" data-kind="vulnerability" data-family="Injection" data-group="command-injection" data-folder="go-orders/internal/api" data-check="confirmed-high"',
     );
     expect(html).toContain('data-band="low" data-kind="bug" data-family="Robustness" data-group="denial-of-service" data-folder="ts-catalog"');
     // The counts a reader sees before the script has run.
-    expect(html).toContain('data-facet="band" data-value="high" aria-pressed="false"><span class="dot high" aria-hidden="true"></span><span class="name">High</span><span class="count">1</span>');
-    expect(html).toContain('data-facet="family" data-value="Injection" aria-pressed="false"><span class="name">Injection</span><span class="count">2</span>');
-    expect(html).toContain('data-facet="note" data-value="open" aria-pressed="false"><span class="name">To check</span><span class="count">3</span>');
+    expect(html).toContain('data-facet="band" data-value="high" aria-pressed="false"><span class="dot high" aria-hidden="true"></span><span class="name">High</span> <span class="count">1</span>');
+    expect(html).toContain('data-facet="family" data-value="Injection" aria-pressed="false"><span class="name">Injection</span> <span class="count">2</span>');
+    expect(html).toContain('data-facet="note" data-value="open" aria-pressed="false"><span class="name">To check</span> <span class="count">3</span>');
   });
 
   test("leaves out a filter that has only one value", () => {
@@ -202,13 +193,29 @@ describe("HtmlReportRenderer", () => {
     expect(html).toContain('data-facet="band"'); // severity is always there
   });
 
-  test("names folders below the folder all files share", () => {
-    const inApi = findingWith({ location: { file: "src/api/users.ts" } });
-    const inStore = findingWith({ group: "path-traversal", location: { file: "src/store/files/disk.ts" } });
-    const html = render({ findings: [reported(inApi), reported(inStore)] });
+  /** The folder of each problem, in the order of the files. */
+  function foldersFor(files: string[]): string[] {
+    const html = render({ findings: files.map((file) => reported(findingWith({ location: { file } }))) });
+    return [...html.matchAll(/data-folder="([^"]*)"/g)].map((match) => match[1]);
+  }
 
-    expect(html).toContain('data-folder="src/api"');
-    expect(html).toContain('data-folder="src/store"');
+  test("splits a folder that holds more than half of the problems into its subfolders", () => {
+    expect(foldersFor(["src/api/users.ts", "src/store/files/disk.ts"])).toEqual(["src/api", "src/store"]);
+    // No folder holds more than half: the top folders are enough.
+    expect(foldersFor(["go-orders/a/x.go", "ts-catalog/b/y.ts", "py-billing/c/z.py"])).toEqual(["go-orders", "ts-catalog", "py-billing"]);
+  });
+
+  test("one file outside the folder of the others does not make the folders useless", () => {
+    expect(foldersFor(["src/api/a.ts", "src/store/b.ts", "src/auth/c.ts", "main.ts"])).toEqual(["src/api", "src/store", "src/auth", "(top folder)"]);
+    expect(
+      foldersFor(["src/main/java/com/shop/cart/Cart.java", "src/main/java/com/shop/pay/Pay.java", "src/main/java/com/shop/user/User.java", "src/main/resources/application.properties"]),
+    ).toEqual(["src/main/java/com/shop/cart", "src/main/java/com/shop/pay", "src/main/java/com/shop/user", "src/main/resources"]);
+  });
+
+  test("reads a path with backslashes like one with slashes", () => {
+    expect(foldersFor(["src/api/users.ts", "src\\store\\disk.ts"])).toEqual(["src/api", "src/store"]);
+    const html = render({ findings: [reported(findingWith({ location: { file: "src\\store\\disk.ts", startLine: 3, endLine: 3 } }))] });
+    expect(html).toContain('<span class="dir">src\\store\\</span><span class="file">disk.ts:3</span>');
   });
 
   test("shows the code of a finding with its faulty lines marked", () => {
@@ -237,6 +244,35 @@ describe("HtmlReportRenderer", () => {
     expect(html.match(/<script>/g)).toHaveLength(2);
     expect(html).toContain(`<script>${REPORT_SCRIPT}</script>`);
     expect(REPORT_SCRIPT).not.toContain("</script");
+  });
+
+  test("escapes every text that comes from a model, from the code or from the settings", () => {
+    // Each value would close an attribute and open a tag if it reached the page as it is.
+    const evil = (field: string) => `"'><img data-field="${field}">`;
+    const fields = [
+      "title", "description", "exploitation", "evidence", "recommendation", "file", "class", "method", "identity", "verifier", "code",
+      "entrypoint", "entrypoint-file", "run", "target", "directory", "language", "skipped", "skipped-file", "reason", "agent", "model", "phase",
+    ];
+    const finding = findingWith({
+      title: evil("title"), description: evil("description"), exploitation: evil("exploitation"), evidence: evil("evidence"), recommendation: evil("recommendation"),
+      location: { file: evil("file"), className: evil("class"), method: evil("method"), startLine: 2, endLine: 2 },
+    });
+    const entrypoint = { id: "EP-001", kind: "http" as const, name: evil("entrypoint"), file: evil("entrypoint-file"), line: 20, symbol: "List", registration: null, details: null, source: "rules" as const, language: "Go" };
+    const html = render({
+      runId: evil("run"),
+      targets: [{ label: evil("target"), directory: evil("directory") }],
+      languages: [{ language: evil("language"), files: 1, bytes: 100, percent: 100, hasRules: true }],
+      entrypoints: [entrypoint],
+      findings: [{ ...reported(finding, { identity: evil("identity"), verifierNote: evil("verifier") }), code: { lines: [{ number: 2, text: evil("code"), marked: true }], cutBeforeLine: null } }],
+      notAnalyzed: [{ entrypoint: { ...entrypoint, name: evil("skipped"), file: evil("skipped-file") }, reason: evil("reason") }],
+      agents: { [evil("agent")]: { models: [evil("model")], effort: "high", temperature: null } },
+      usage: { startedAt: new Date(Date.UTC(2026, 0, 1, 10, 0, 0)), phases: [phase(evil("phase"), 0, 5)] },
+    });
+
+    for (const field of fields) expect(html).toContain(`&quot;&#39;&gt;&lt;img data-field=&quot;${field}&quot;&gt;`);
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain(`"'>`);
+    expect(html.match(/<script>/g)).toHaveLength(2);
   });
 
   test("warns about problems the final check could not confirm", () => {
@@ -286,6 +322,15 @@ describe("HtmlReportRenderer", () => {
     expect(html).toContain("<dt>Cost</dt><dd>not reported by the provider</dd>");
     expect(html).toContain('<td class="number">not reported</td>');
     expect(html).not.toContain("$0");
+  });
+
+  test("a run that asked no model cost nothing", () => {
+    const html = render({ usage: { startedAt: new Date(Date.UTC(2026, 0, 1, 10, 0, 0)), phases: [phase("Language detection", 0, 0), phase("Report", 0, 1)] } });
+
+    expect(html).toContain("<dt>Cost</dt><dd>$0</dd>");
+    expect(html).toContain("<dt>Model calls</dt><dd>0</dd>");
+    expect(html).toContain("A dash means that the phase did not ask a model in this run.");
+    expect(html).not.toContain("not reported");
   });
 
   test("a run without problems still gives a complete page", () => {

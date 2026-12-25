@@ -57,6 +57,8 @@ One HTML file. It needs no server and no network.
   middle, and the selected problem with its lines of code on the right.
 - You can search all text and mark each problem as *checked* or *not a problem*. These notes stay
   in your browser. They are not written into the file.
+- It works with a keyboard: the arrow keys move through the list, Enter opens a problem, and Esc
+  goes back to the list.
 - Without JavaScript, and on paper, it is a plain document: summary, list, then one sheet per
   problem. A filtered list prints only what the filter shows.
 - "About this run" shows how many possible problems each phase took away, and the time and cost

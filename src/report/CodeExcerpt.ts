@@ -30,21 +30,27 @@ export interface CodeExcerpt {
 export function excerptOf(location: FindingLocation, codebase: Codebase): CodeExcerpt | null {
   const lines = codebase.fileAt(location.file)?.lines;
   const { startLine } = location;
-  if (!lines || startLine === null || !Number.isInteger(startLine) || startLine < 1 || startLine > lines.length) return null;
+  if (!lines || startLine === null || !Number.isInteger(startLine) || startLine < 1) return null;
+  // A file that ends with a line break has no line after it, although splitting the text gives an empty one.
+  const lineCount = lines.at(-1) === "" ? lines.length - 1 : lines.length;
+  if (startLine > lineCount) return null;
 
-  const endLine = Math.min(Math.max(Math.trunc(location.endLine ?? startLine), startLine), lines.length);
+  const endLine = Math.min(Math.max(Math.trunc(location.endLine ?? startLine), startLine), lineCount);
   const lastMarked = Math.min(endLine, startLine + MAX_MARKED_LINES - 1);
   const first = Math.max(1, startLine - LINES_AROUND);
-  const last = lastMarked < endLine ? lastMarked : Math.min(lines.length, endLine + LINES_AROUND);
+  const last = lastMarked < endLine ? lastMarked : Math.min(lineCount, endLine + LINES_AROUND);
 
   const excerpt: CodeLine[] = [];
   for (let number = first; number <= last; number++) {
-    const text = lines[number - 1].replace(/\r$/, "");
-    excerpt.push({
-      number,
-      text: text.length > MAX_LINE_LENGTH ? `${text.slice(0, MAX_LINE_LENGTH)}…` : text,
-      marked: number >= startLine && number <= lastMarked,
-    });
+    excerpt.push({ number, text: shortened(lines[number - 1].replace(/\r$/, "")), marked: number >= startLine && number <= lastMarked });
   }
   return { lines: excerpt, cutBeforeLine: lastMarked < endLine ? endLine : null };
+}
+
+function shortened(line: string): string {
+  if (line.length <= MAX_LINE_LENGTH) return line;
+  // A character outside the basic plane is two code units; a cut between them would leave half a character.
+  const lastKept = line.charCodeAt(MAX_LINE_LENGTH - 1);
+  const isFirstHalf = lastKept >= 0xd800 && lastKept <= 0xdbff;
+  return `${line.slice(0, isFirstHalf ? MAX_LINE_LENGTH - 1 : MAX_LINE_LENGTH)}…`;
 }

@@ -59,15 +59,10 @@ export type FindingFamily = keyof typeof GROUPS_BY_FAMILY;
 
 export const FINDING_FAMILIES = Object.keys(GROUPS_BY_FAMILY) as FindingFamily[];
 
-export const FINDING_GROUPS = [
-  ...GROUPS_BY_FAMILY["Injection"],
-  ...GROUPS_BY_FAMILY["Web"],
-  ...GROUPS_BY_FAMILY["Access control"],
-  ...GROUPS_BY_FAMILY["Secrets and data"],
-  ...GROUPS_BY_FAMILY["Robustness"],
-] as const;
+export type FindingGroup = (typeof GROUPS_BY_FAMILY)[FindingFamily][number];
 
-export type FindingGroup = (typeof FINDING_GROUPS)[number];
+/** All groups, family by family. Built from the list above, so a new family cannot be forgotten here. */
+export const FINDING_GROUPS = Object.values(GROUPS_BY_FAMILY).flat() as [FindingGroup, ...FindingGroup[]];
 
 export function familyOf(group: FindingGroup): FindingFamily {
   const family = FINDING_FAMILIES.find((name) => (GROUPS_BY_FAMILY[name] as readonly FindingGroup[]).includes(group));

@@ -62,15 +62,31 @@ function placeOf({ finding }: ReportedFinding): string {
   return endLine !== null && endLine !== startLine ? `${file}:${startLine}-${endLine}` : `${file}:${startLine}`;
 }
 
+/** The folders a file is in, from the top. Models sometimes write a path with backslashes. */
+function foldersOf(file: string): string[] {
+  return file.replaceAll("\\", "/").split("/").slice(0, -1);
+}
+
 /**
- * Names the folder of a file one level below the folder that all files share. When every file is
- * under "src", the folders are "src/api", "src/store" and so on, so the filter still tells them apart.
+ * Sorts the files of the problems into folders for the filter. A folder that holds more than half
+ * of them says little, so it is split into its subfolders: with nearly everything under "src", the
+ * folders are "src/api", "src/store" and so on, and one file somewhere else does not change that.
  */
 function folderNamer(files: string[]): (file: string) => string {
-  const folders = files.map((file) => file.split("/").slice(0, -1));
-  let shared = 0;
-  while (folders.length > 0 && folders.every((folder) => folder.length > shared && folder[shared] === folders[0][shared])) shared++;
-  return (file) => file.split("/").slice(0, -1).slice(0, shared + 1).join("/") || "(top folder)";
+  const filesUnder = new Map<string, number>();
+  for (const file of files) {
+    const folders = foldersOf(file);
+    for (let depth = 1; depth <= folders.length; depth++) {
+      const folder = folders.slice(0, depth).join("/");
+      filesUnder.set(folder, (filesUnder.get(folder) ?? 0) + 1);
+    }
+  }
+  return (file) => {
+    const folders = foldersOf(file);
+    let depth = 1;
+    while (depth < folders.length && (filesUnder.get(folders.slice(0, depth).join("/")) ?? 0) > files.length / 2) depth++;
+    return folders.slice(0, depth).join("/") || "(top folder)";
+  };
 }
 
 /** The values of one property over all problems, the most frequent first. */
@@ -131,6 +147,7 @@ ${problems.map((problem) => this.renderRow(problem)).join("\n")}
         </table>
       </div>
       <p class="meta" id="no-match" hidden>No problem fits these filters.</p>
+      <p class="meta keys js-only">With a keyboard: the up and down arrows move through the list, Enter opens a problem, and Esc goes back to the list.</p>
     </div>
     <div class="details" id="details" role="region" aria-label="The problems in detail">
 ${problems.map((problem) => this.renderSheet(problem, data)).join("\n")}
@@ -174,7 +191,7 @@ ${problems.map((problem) => this.renderSheet(problem, data)).join("\n")}
     const buttons = options
       .map(({ value, label, count, cssClass }) => {
         const dot = cssClass ? `<span class="dot ${cssClass}" aria-hidden="true"></span>` : "";
-        return `          <button type="button" data-facet="${name}" data-value="${escapeHtml(value)}" aria-pressed="false">${dot}<span class="name">${escapeHtml(label)}</span><span class="count">${count}</span></button>`;
+        return `          <button type="button" data-facet="${name}" data-value="${escapeHtml(value)}" aria-pressed="false">${dot}<span class="name">${escapeHtml(label)}</span> <span class="count">${count}</span></button>`;
       })
       .join("\n");
     return `      <div class="facet">
@@ -197,7 +214,7 @@ ${buttons}
 
   /** In two parts, so a narrow list can shorten the folder and still show the file name and the line. */
   private renderPlace(place: string): string {
-    const fileStart = place.lastIndexOf("/") + 1;
+    const fileStart = Math.max(place.lastIndexOf("/"), place.lastIndexOf("\\")) + 1;
     return `<span class="place" title="${escapeHtml(place)}"><span class="dir">${escapeHtml(place.slice(0, fileStart))}</span><span class="file">${escapeHtml(place.slice(fileStart))}</span></span>`;
   }
 
@@ -230,7 +247,7 @@ ${buttons}
           <span class="tag">${escapeHtml(finding.group)}</span>
           ${confidence}
         </p>
-        <h3>${position}. ${escapeHtml(finding.title)}</h3>
+        <h3 tabindex="-1">${position}. ${escapeHtml(finding.title)}</h3>
         ${unverifiedWarning}
         <div class="note-box js-only" role="group" aria-label="Your note for this problem">
           <span class="note-label">Your note, kept in this browser</span>

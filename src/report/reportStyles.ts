@@ -93,16 +93,20 @@ tbody tr:last-child > * { border-bottom: none; }
 #clear-filters { margin-bottom: 4px; border: 1px solid var(--control); background: var(--card); border-radius: 6px; padding: 4px 12px; font-size: 14px; }
 .list { min-width: 0; }
 .list .table-scroll { margin-top: 0; }
-/* Fixed column widths: a long path must be shortened, not push the other columns out of sight. */
+/* Fixed column widths: a long title or path must wrap or be shortened, not run into the other columns. */
 .problems { min-width: 540px; table-layout: fixed; }
 .problems th:nth-child(1) { width: 112px; } .problems th:nth-child(3) { width: 21%; } .problems th:nth-child(4) { width: 124px; }
+.problems td:nth-child(2) { overflow-wrap: anywhere; }
 .problems td:nth-child(3) { color: var(--muted); overflow-wrap: anywhere; }
 .problems a { color: inherit; font-weight: 600; text-decoration: none; }
 .problems a:hover { text-decoration: underline; }
 .problems tr.not-a-problem a { color: var(--muted); font-weight: 400; }
 .place { display: flex; margin-top: 2px; color: var(--muted); font: 12.5px/1.5 ui-monospace, "Cascadia Code", Consolas, monospace; white-space: nowrap; }
 .place .dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.place .file { flex: none; }
+/* The folder gives way first. A file name longer than the column goes on in the next line. */
+.place .file { flex: none; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.keys { margin: 8px 0 0; font-size: 13px; }
+@media (hover: none) { .keys { display: none; } }
 .mark { display: inline-block; margin-left: 4px; border: 1px solid var(--control); border-radius: 999px; padding: 0 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .unverified { color: var(--high); font-weight: 600; }
 
@@ -148,16 +152,22 @@ dd .meta { margin: 4px 0 0; font-size: 13px; }
   .js .details { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; margin: 0; border-radius: 8px; }
   .js .problem { margin: 0; }
   .js .problem:not(.selected) { display: none; }
+  .js .problems { min-width: 0; }
   .js .problems tbody tr { cursor: pointer; }
   .js .problems tbody tr:hover { background: var(--code); }
   .js .problems tbody tr.selected { background: var(--selected); box-shadow: inset 3px 0 0 var(--accent); }
+}
+
+/* Three panes on a laptop leave the list little room. The group is in the filters and in the sheet beside it. */
+@media screen and (min-width: 1180px) and (max-width: 1439px) {
+  .js .problems th:nth-child(3), .js .problems td:nth-child(3) { display: none; }
 }
 
 @media print {
   body { background: #fff; font-size: 12px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .top { padding: 0 0 8px; }
   main { max-width: none; padding: 12px 0 0; }
-  .filters, .search, #clear-filters, .note-box, .facts li:last-child { display: none; }
+  .filters, .search, #clear-filters, .note-box, .keys, .facts li:last-child { display: none; }
   .shown { display: none; }
   .filtered .shown { display: block; }
   .table-scroll { overflow: visible; }
