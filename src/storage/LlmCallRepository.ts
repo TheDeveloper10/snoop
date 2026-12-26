@@ -25,6 +25,14 @@ export interface LlmCallRecord {
   durationMs: number;
 }
 
+/** The columns that add rows of llm_calls up to LlmUsageTotals, for every query that sums model usage. */
+export const LLM_USAGE_TOTALS_SQL = `
+  COUNT(llm_calls.id)                                 AS calls,
+  COALESCE(SUM(llm_calls.error IS NOT NULL), 0)       AS failedCalls,
+  COALESCE(SUM(llm_calls.prompt_tokens), 0)           AS promptTokens,
+  COALESCE(SUM(llm_calls.completion_tokens), 0)       AS completionTokens,
+  SUM(llm_calls.cost_usd)                             AS costUsd`;
+
 /** Stores every query to a model and every response, including the model's thinking. */
 export class LlmCallRepository {
   constructor(private readonly database: SnoopDatabase) {}
@@ -47,14 +55,7 @@ export class LlmCallRepository {
 
   totalsOf(runId: string): LlmUsageTotals {
     const row = this.database.connection
-      .query(
-        `SELECT COUNT(*)                                        AS calls,
-                COALESCE(SUM(error IS NOT NULL), 0)             AS failedCalls,
-                COALESCE(SUM(prompt_tokens), 0)                 AS promptTokens,
-                COALESCE(SUM(completion_tokens), 0)             AS completionTokens,
-                SUM(cost_usd)                                   AS costUsd
-           FROM llm_calls WHERE run_id = ?`,
-      )
+      .query(`SELECT ${LLM_USAGE_TOTALS_SQL} FROM llm_calls WHERE run_id = ?`)
       .get(runId) as LlmUsageTotals;
     return row;
   }

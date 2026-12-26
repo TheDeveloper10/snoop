@@ -15,6 +15,7 @@ import type { RunEventListener } from "../progress/RunEvent";
 import { RunEventBus } from "../progress/RunEventBus";
 import { LlmCallRepository } from "../storage/LlmCallRepository";
 import { RunRepository } from "../storage/RunRepository";
+import { RunUsageRepository } from "../storage/RunUsageRepository";
 import { SnoopDatabase } from "../storage/SnoopDatabase";
 
 export interface AnalyseOptions {
@@ -53,7 +54,7 @@ export class AnalyseCommand {
     // Every model call is recorded; failed calls are retried (and each retry is recorded too).
     const llm = new RetryingLlmClient(new RecordingLlmClient(this.connectToModels(this.config), llmCalls));
     const reportPath = resolve(options.reportPath ?? `snoop-reports/snoop-report-${runId}.html`);
-    const pipeline = new AnalysisPipelineFactory(this.config, llm).create(options.strategy, reportPath);
+    const pipeline = new AnalysisPipelineFactory(this.config, llm, new RunUsageRepository(database)).create(options.strategy, reportPath);
     const run = new RunContext(runId, events, new AgentPool(this.config.maxConcurrentAgents, events));
 
     const startedAt = Date.now();

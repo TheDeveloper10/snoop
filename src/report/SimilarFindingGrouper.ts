@@ -1,7 +1,6 @@
 import type { VerifiedFinding } from "../domain/Finding";
 import type { FindingTextSimilarity } from "../domain/FindingTextSimilarity";
 import { joinConnected } from "../domain/joinConnected";
-import type { ReportedProblem } from "./ReportData";
 
 /**
  * Two findings of the same group are one problem at two places when their texts are at least this alike.
@@ -21,11 +20,12 @@ const SAME_PROBLEM_SIMILARITY = 0.55;
 export class SimilarFindingGrouper {
   constructor(private readonly similarity: FindingTextSimilarity) {}
 
-  /** @param findings most severe first. The entries, and the places inside an entry, keep that order. */
-  group(findings: VerifiedFinding[]): ReportedProblem[] {
-    return joinConnected(findings, (first, second) => this.isSameProblem(first, second)).map(
-      ([finding, ...otherPlaces]): ReportedProblem => ({ finding, otherPlaces }),
-    );
+  /**
+   * @param findings most severe first. The entries, and the places inside an entry, keep that order.
+   * @returns per entry its most severe finding and the same problem at other places.
+   */
+  group<TFinding extends VerifiedFinding>(findings: TFinding[]): Array<{ finding: TFinding; otherPlaces: TFinding[] }> {
+    return joinConnected(findings, (first, second) => this.isSameProblem(first, second)).map(([finding, ...otherPlaces]) => ({ finding, otherPlaces }));
   }
 
   private isSameProblem({ finding: first }: VerifiedFinding, { finding: second }: VerifiedFinding): boolean {

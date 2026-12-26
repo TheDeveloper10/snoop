@@ -63,6 +63,27 @@ flowchart TB
   and shows its own severity and confidence.
   Neither rule asks a model: the first compares lines and words, the second the group and words.
 
+## The report
+
+One HTML file. It needs no server and no network.
+
+![The report on a wide screen: filters, the list of problems and the selected problem](docs/screenshots/report-workbench.png)
+
+- On a wide screen it is a workbench: filters with counts on the left, the list of problems in the
+  middle, and the selected problem with its lines of code on the right.
+- A problem that was found at several places is one row of the list and one sheet with all its
+  places. A filter shows it when one of its places fits.
+- You can search all text and mark each problem as *checked* or *not a problem*. These notes stay
+  in your browser. They are not written into the file.
+- It works with a keyboard: the arrow keys move through the list, Enter opens a problem, and Esc
+  goes back to the list.
+- Without JavaScript, and on paper, it is a plain document: summary, list, then one sheet per
+  problem. A filtered list prints only what the filter shows.
+- "About this run" shows how many possible problems each phase took away, and the time and cost
+  of every phase.
+
+The report contains lines of your source code, so share it as carefully as the code itself.
+
 ## Finding entrypoints: rules, AI, or both
 
 ```mermaid

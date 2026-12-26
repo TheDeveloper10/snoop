@@ -20,6 +20,7 @@ import type { LlmClient } from "../llm/LlmClient";
 import { Pipeline } from "../pipeline/Pipeline";
 import { HtmlReportRenderer } from "../report/HtmlReportRenderer";
 import { SimilarFindingGrouper } from "../report/SimilarFindingGrouper";
+import type { RunUsageRepository } from "../storage/RunUsageRepository";
 import { CodebaseLoader } from "../workspace/CodebaseLoader";
 import { AnalyzerPhase } from "./AnalyzerPhase";
 import { ContextCollectionPhase } from "./ContextCollectionPhase";
@@ -52,6 +53,7 @@ export class AnalysisPipelineFactory {
   constructor(
     private readonly config: AppConfig,
     private readonly llm: LlmClient,
+    private readonly usage: RunUsageRepository,
   ) {}
 
   create(strategy: Strategy, reportPath: string): Pipeline<AnalysisRequest, ReportSummary> {
@@ -66,7 +68,7 @@ export class AnalysisPipelineFactory {
       .thenWithoutWaiting(new CriticPhase(new CriticAgent(agents.critic, this.llm)))
       .then(new MergerPhase(new FindingIdentifier(this.languages), similarity))
       .then(new VerifierPhase(new VerifierAgent(agents.verifier, this.llm)))
-      .then(new ReportPhase(new HtmlReportRenderer(), new SimilarFindingGrouper(similarity), reportPath, agents));
+      .then(new ReportPhase(new HtmlReportRenderer(), new SimilarFindingGrouper(similarity), reportPath, agents, this.usage));
   }
 
   private createEntrypointDetector(strategy: Strategy): EntrypointDetector {
