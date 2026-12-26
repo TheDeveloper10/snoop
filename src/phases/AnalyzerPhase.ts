@@ -1,10 +1,13 @@
 import type { AnalyzerAgent, AnalyzerAnswer } from "../agents/AnalyzerAgent";
-import type { Entrypoint } from "../domain/Entrypoint";
+import type { Codebase } from "../domain/Codebase";
+import type { EntrypointContext } from "../domain/EntrypointContext";
 import { normalizeSeverity, type CandidateFinding } from "../domain/Finding";
+import type { FindingFileResolver } from "../domain/FindingFileResolver";
 import { StreamingPhase } from "../pipeline/Phase";
 import type { RunContext } from "../pipeline/RunContext";
 import { settleAll } from "../pipeline/settleAll";
 import type { CollectedContexts, NotAnalyzedEntrypoint } from "./ContextCollectionPhase";
+import { LanguageDetectionPhase } from "./LanguageDetectionPhase";
 
 /** What the analyzer reported for one entrypoint. */
 export interface EntrypointAnalysis {
@@ -25,7 +28,10 @@ export interface AnalyzerReport {
 export class AnalyzerPhase extends StreamingPhase<CollectedContexts, EntrypointAnalysis, AnalyzerReport> {
   readonly name = "Analyzer";
 
-  constructor(private readonly analyzer: AnalyzerAgent) {
+  constructor(
+    private readonly analyzer: AnalyzerAgent,
+    private readonly fileResolver: FindingFileResolver,
+  ) {
     super();
   }
 
@@ -34,10 +40,11 @@ export class AnalyzerPhase extends StreamingPhase<CollectedContexts, EntrypointA
     run: RunContext,
     handOver: (analysis: EntrypointAnalysis) => void,
   ): Promise<AnalyzerReport> {
+    const codebase = run.outputs.of(LanguageDetectionPhase);
     const work = run.trackWork("entrypoints", contexts.length);
     const outcomes = await settleAll(contexts, work, async (context) => {
       const answer = await this.analyzer.run(context, context.entrypoint.id, run);
-      const analysis = this.toAnalysis(context.entrypoint, answer);
+      const analysis = this.toAnalysis(context, answer, codebase, run);
       handOver(analysis);
       return analysis;
     });
@@ -57,16 +64,29 @@ export class AnalyzerPhase extends StreamingPhase<CollectedContexts, EntrypointA
     return report;
   }
 
-  /** Gives every finding an id like "EP-003/F2" and a severity inside 1-10. */
-  private toAnalysis(entrypoint: Entrypoint, answer: AnalyzerAnswer): EntrypointAnalysis {
-    return {
-      entrypointId: entrypoint.id,
-      findings: answer.findings.map((finding, index) => ({
-        id: `${entrypoint.id}/F${index + 1}`,
-        entrypointId: entrypoint.id,
-        finding: { ...finding, severity: normalizeSeverity(finding.severity) },
-      })),
-    };
+  /**
+   * Gives every finding an id like "EP-003/F2" and a severity inside 1-10, and corrects a file path
+   * that the model wrote slightly wrong.
+   *
+   * A finding whose path fits no file is not removed here. Losing a real finding is worse than
+   * passing a wrong one on: the critic and the verifier read the code and reject what is not there.
+   */
+  private toAnalysis(context: EntrypointContext, answer: AnalyzerAnswer, codebase: Codebase, run: RunContext): EntrypointAnalysis {
+    const entrypointId = context.entrypoint.id;
+    const filesRead = context.files.map(({ file }) => file);
+
+    const findings = answer.findings.map((reported, index): CandidateFinding => {
+      const id = `${entrypointId}/F${index + 1}`;
+      const writtenPath = reported.location.file;
+      const file = this.fileResolver.resolve(writtenPath, filesRead, codebase);
+      // Every change of a path is logged, so a wrong correction can be found later.
+      if (!file) run.step(`${id} "${reported.title}" points at "${writtenPath}", which fits no file of the analyzed code. It goes on as it is.`);
+      else if (file.path !== writtenPath) run.step(`${id}: the file "${writtenPath}" was read as "${file.path}".`);
+
+      const location = { ...reported.location, file: file?.path ?? writtenPath };
+      return { id, entrypointId, finding: { ...reported, severity: normalizeSeverity(reported.severity), location } };
+    });
+    return { entrypointId, findings };
   }
 
   summarize({ analyses, failed }: AnalyzerReport): string {

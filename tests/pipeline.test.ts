@@ -1,4 +1,8 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { AgentPool } from "../src/pipeline/AgentPool";
 import { EarlyStartPhase, Phase, StreamingPhase, type EarlyWork } from "../src/pipeline/Phase";
 import { Pipeline } from "../src/pipeline/Pipeline";
@@ -193,5 +197,29 @@ describe("Pipeline", () => {
       ["Explode", "failed", "boom"],
     ]);
     expect(published.some((event) => event.type === "phase-failed")).toBe(true);
+  });
+});
+
+describe("SnoopDatabase", () => {
+  test("waits 30 seconds for a busy database file", () => {
+    const database = new SnoopDatabase(":memory:");
+    expect(database.connection.query("PRAGMA busy_timeout").get()).toEqual({ timeout: 30_000 });
+    database.close();
+  });
+
+  test("waits from the first statement on, also for a new file that another program holds", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "snoop-busy-")), "snoop.sqlite");
+    const otherProgram = new Database(path, { create: true });
+    otherProgram.exec("CREATE TABLE held (id); BEGIN EXCLUSIVE;");
+
+    // Nothing lets go of the file here, so opening fails. It must fail after the wait, not at once.
+    const waitMs = 300;
+    const startedAt = performance.now();
+    expect(() => new SnoopDatabase(path, waitMs)).toThrow("database is locked");
+    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(waitMs - 50);
+
+    otherProgram.exec("ROLLBACK;");
+    otherProgram.close();
+    new SnoopDatabase(path, waitMs).close();
   });
 });

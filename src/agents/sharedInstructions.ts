@@ -9,6 +9,19 @@ export const HOW_TO_READ_CODE = `
 - Every code line starts with its line number, like "12| code". The number and the bar are not part of the code.
 `.trim();
 
+/** Stops the most common false alarm: "this function checks no permission", said about code whose callers were never read. */
+export const CHECKS_IN_CALLERS = `
+# Checks that can be in a caller
+A login check, a permission check or an ownership check does not have to be in the function that touches the data. Often it is in the code that calls this function: a controller, a middleware, a route guard.
+- A missing login, permission or ownership check is a flaw only when the files show the whole path, from the place where the request arrives to the faulty statement, and no check is on that path.
+- The request arrives at a handler: a controller action, a route function, a command, or a file that runs by itself when it is requested or started (a script or page: its statements are not inside a class or function). The path starts there. Such a file is a handler whatever kind its entrypoint has; it has no caller.
+- Look for the check in the handler, in its class (constructor, parent classes), in the files it includes, and in the middleware or guards that the code sets for it.
+  - When the files show that code and none of it does the check, the check is missing. Do not suppose a hidden check in a router or framework that the code does not name.
+  - When the handler names code that can hold the check (a parent class, a middleware, a guard, an included file) and the body of that code is not in the files, the check is unknown. It is not proven to be missing.
+- A class or function that other code calls (a repository, a model class, a helper function) is different: the request does not arrive there. Most entrypoints of kind "database" are such a class. You see the class, but not the code that calls it. A method of it that does not check who the user is, is not a flaw by itself: when its callers are not in the files, a missing check is not proven.
+- This rule is only about missing checks. Flaws inside the function itself (injection, a wrong query, a wrong condition, a parameter that is passed in but never used) do not depend on the caller.
+`.trim();
+
 /** The report is read by people with intermediate English, so every agent writes that way from the start. */
 export const HOW_TO_WRITE = `
 # How to write

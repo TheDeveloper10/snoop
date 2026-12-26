@@ -53,7 +53,11 @@ export class VerifierPhase extends Phase<MergedFindings, VerificationReport> {
     return report;
   }
 
-  /** The verifier reads the code of the entrypoint that produced the finding, plus the file the finding points at. */
+  /**
+   * The verifier reads the code of one entrypoint the finding was reported from, plus the file the finding points at.
+   * A database layer is a class without its callers, so another entrypoint is taken when there is one:
+   * only there the verifier can see if a caller already does the check that seems to be missing.
+   */
   private inputFor(finding: MergedFinding, run: RunContext): VerifierInput {
     const catalog = run.outputs.of(EntrypointDiscoveryPhase);
     const contexts = run.outputs.of(ContextCollectionPhase);
@@ -62,7 +66,9 @@ export class VerifierPhase extends Phase<MergedFindings, VerificationReport> {
     const entrypoints = finding.entrypointIds
       .map((id) => catalog.byId(id))
       .filter((entrypoint): entrypoint is Entrypoint => entrypoint !== undefined);
-    const files: ContextFile[] = [...(contexts.contextOf(finding.entrypointIds[0])?.files ?? [])];
+    const analyzed = entrypoints.filter((entrypoint) => contexts.contextOf(entrypoint.id) !== undefined);
+    const withCallers = analyzed.find((entrypoint) => entrypoint.kind !== "database") ?? analyzed[0];
+    const files: ContextFile[] = [...(withCallers ? contexts.contextOf(withCallers.id)!.files : [])];
 
     const locatedFile = codebase.fileAt(finding.finding.location.file);
     if (locatedFile && !files.some(({ file }) => file === locatedFile)) {

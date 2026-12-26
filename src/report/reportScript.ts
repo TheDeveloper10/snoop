@@ -81,14 +81,17 @@ export const REPORT_SCRIPT = `
     return note === 'checked' || note === 'wrong' ? note : 'open';
   }
 
-  function valueOf(item, facet) {
-    return facet === 'note' ? noteOf(item) : item.row.getAttribute('data-' + facet);
+  // A problem that was found at several places has the values of all its places, one per line.
+  function hasValue(item, facet, value) {
+    if (facet === 'note') return noteOf(item) === value;
+    return (item.row.getAttribute('data-' + facet) || '').split('\\n').indexOf(value) !== -1;
   }
 
   // Values of one facet are alternatives ("critical or high"); different facets must all fit.
   function fits(item, facetToSkip) {
     for (var facet in picked) {
-      if (facet !== facetToSkip && picked[facet].length > 0 && picked[facet].indexOf(valueOf(item, facet)) === -1) return false;
+      if (facet === facetToSkip || picked[facet].length === 0) continue;
+      if (!picked[facet].some(function (value) { return hasValue(item, facet, value); })) return false;
     }
     return query === '' || item.text.indexOf(query) !== -1;
   }
@@ -162,7 +165,7 @@ export const REPORT_SCRIPT = `
     facetButtons.forEach(function (button) {
       var facet = button.getAttribute('data-facet');
       var value = button.getAttribute('data-value');
-      var count = items.filter(function (item) { return fits(item, facet) && valueOf(item, facet) === value; }).length;
+      var count = items.filter(function (item) { return fits(item, facet) && hasValue(item, facet, value); }).length;
       button.querySelector('.count').textContent = count;
       button.classList.toggle('empty', count === 0);
       button.setAttribute('aria-pressed', String((picked[facet] || []).indexOf(value) !== -1));

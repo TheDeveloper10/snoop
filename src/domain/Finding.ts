@@ -49,9 +49,9 @@ export interface CandidateFinding {
   finding: Finding;
 }
 
-/** The single survivor of all candidates that share one line-independent identifier. */
+/** The single survivor of all candidates that describe the same flaw. */
 export interface MergedFinding {
-  /** namespace/class/method/group, see FindingIdentity. */
+  /** namespace/class/method/group of the surviving candidate, see FindingIdentifier. */
   identity: string;
   finding: Finding;
   /** Entrypoints from which the flaw was found. The first one produced the surviving finding. */

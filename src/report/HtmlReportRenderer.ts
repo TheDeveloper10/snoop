@@ -85,7 +85,7 @@ ${this.runDetails.render(data)}
     return `<section class="summary">
   <div class="panel">
     <h2>The short answer</h2>
-    <p class="lead">${this.verdictOf(data.findings)}</p>
+    <p class="lead">${this.verdictOf(data)}</p>
     <div class="tiles">
       ${tiles}
     </div>
@@ -98,13 +98,18 @@ ${this.runDetails.render(data)}
 </section>`;
   }
 
-  private verdictOf(findings: ReportedFinding[]): string {
+  private verdictOf({ findings, problems }: ReportData): string {
     if (findings.length === 0) return "No problems were confirmed.";
     const found = `${plural(findings.length, "problem")} found.`;
     const serious = findings.filter((finding) => finding.finding.severity >= 7).length;
-    if (serious === 0) return `${found} None is critical or high.`;
-    if (serious === findings.length) return `${found} ${serious === 1 ? "It is" : "All of them are"} critical or high.`;
-    return `${found} ${serious} of them ${serious === 1 ? "is" : "are"} critical or high: start with ${serious === 1 ? "that one" : "those"}.`;
+    // The numbers of the summary count every place. The list has fewer rows when a problem was found at several places.
+    const entries =
+      problems.length === findings.length
+        ? ""
+        : ` A problem that is the same at several places is shown once with all its places, so the list below has ${plural(problems.length, "entry", "entries")}.`;
+    if (serious === 0) return `${found} None is critical or high.${entries}`;
+    if (serious === findings.length) return `${found} ${serious === 1 ? "It is" : "All of them are"} critical or high.${entries}`;
+    return `${found} ${serious} of them ${serious === 1 ? "is" : "are"} critical or high: start with ${serious === 1 ? "that one" : "those"}.${entries}`;
   }
 
   /** The problems by family, the family with the most serious problem first. */

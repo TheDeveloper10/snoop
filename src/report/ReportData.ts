@@ -23,6 +23,14 @@ export interface ReportedFinding extends VerifiedFinding {
   code: CodeExcerpt | null;
 }
 
+/** One entry of the report: a problem, and the other places where the same problem was found. */
+export interface ReportedProblem {
+  /** The most severe finding of the entry. */
+  finding: ReportedFinding;
+  /** The same problem at other places, most severe first. Empty for most problems. */
+  otherPlaces: ReportedFinding[];
+}
+
 /** Everything the report shows. */
 export interface ReportData {
   runId: string;
@@ -32,6 +40,8 @@ export interface ReportData {
   entrypoints: Entrypoint[];
   /** Most severe first. */
   findings: ReportedFinding[];
+  /** The same findings as the report lists them: a problem found at several places is one entry. */
+  problems: ReportedProblem[];
   notAnalyzed: NotAnalyzedEntrypoint[];
   statistics: ReportStatistics;
   /** Agent name -> models and effort used. */

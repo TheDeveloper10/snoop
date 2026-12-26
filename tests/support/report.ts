@@ -31,6 +31,7 @@ export function phase(name: string, startSecond: number, endSecond: number, usag
   return { phase: name, startedAt: at(startSecond), finishedAt: at(endSecond), calls: 0, failedCalls: 0, promptTokens: 0, completionTokens: 0, costUsd: null, ...usage };
 }
 
+/** Every finding is an entry of its own, unless a test says which findings are one problem at several places. */
 export function reportDataWith(overrides: Partial<ReportData> = {}): ReportData {
   const findings = overrides.findings ?? [reported()];
   return {
@@ -40,6 +41,7 @@ export function reportDataWith(overrides: Partial<ReportData> = {}): ReportData 
     languages: [{ language: "Go", files: 1, bytes: 100, percent: 100, hasRules: true }],
     entrypoints: [{ id: "EP-001", kind: "http", name: "GET /orders", file: "go-orders/internal/api/order_handler.go", line: 20, symbol: "List", registration: null, details: null, source: "rules", language: "Go" }],
     findings,
+    problems: findings.map((finding) => ({ finding, otherPlaces: [] })),
     notAnalyzed: [],
     statistics: { sourceFiles: 1, entrypoints: 1, analyzedEntrypoints: 1, analyzerFindings: 70, acceptedByCritic: 58, uniqueFindings: 31, reportedFindings: findings.length },
     agents: { analyzer: { models: ["test/analyzer"], effort: "high", temperature: null } },

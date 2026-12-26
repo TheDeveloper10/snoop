@@ -12,15 +12,23 @@ interface CheckResult {
   detail: string;
 }
 
-/** A finding with everything the list needs to show and filter it. */
-interface Problem {
-  /** 1 for the most serious problem. Used in headings, links and element ids. */
-  position: number;
+/** One place of a problem with everything the list needs to show and filter it. */
+interface Place {
   reported: ReportedFinding;
   band: SeverityBand;
   family: FindingFamily;
   folder: string;
   check: CheckResult;
+}
+
+/** One entry of the list: a problem, and the other places where the same problem was found. */
+interface Problem {
+  /** 1 for the most serious problem. Used in headings, links and element ids. */
+  position: number;
+  /** The most severe place. The entry has its title, its severity and its note. */
+  lead: Place;
+  /** The same problem at other places, most severe first. Empty for most problems. */
+  others: Place[];
 }
 
 interface FacetOption {
@@ -89,39 +97,64 @@ function folderNamer(files: string[]): (file: string) => string {
   };
 }
 
-/** The values of one property over all problems, the most frequent first. */
-function countedOptions(problems: Problem[], optionOf: (problem: Problem) => { value: string; label: string }): FacetOption[] {
+function placesOf({ lead, others }: Problem): Place[] {
+  return [lead, ...others];
+}
+
+function unconfirmedPlacesOf(problem: Problem): number {
+  return placesOf(problem).filter(({ reported }) => reported.status === "unverified").length;
+}
+
+/**
+ * The values of one property over all problems, the most frequent first.
+ * A problem at several places counts once for every value its places have.
+ */
+function countedOptions(problems: Problem[], optionOf: (place: Place) => { value: string; label: string }): FacetOption[] {
   const options = new Map<string, FacetOption>();
   for (const problem of problems) {
-    const { value, label } = optionOf(problem);
-    const option = options.get(value) ?? { value, label, count: 0 };
-    option.count++;
-    options.set(value, option);
+    const counted = new Set<string>();
+    for (const place of placesOf(problem)) {
+      const { value, label } = optionOf(place);
+      if (counted.has(value)) continue;
+      counted.add(value);
+      const option = options.get(value) ?? { value, label, count: 0 };
+      option.count++;
+      options.set(value, option);
+    }
   }
   return [...options.values()].sort((left, right) => right.count - left.count || left.label.localeCompare(right.label));
 }
 
 /**
+ * What a row holds for one filter: the values of all its places, each once, one per line.
+ * So a problem at several places fits a filter when one of its places does.
+ */
+function filterValues(problem: Problem, valueOf: (place: Place) => string): string {
+  return escapeHtml([...new Set(placesOf(problem).map(valueOf))].join("\n"));
+}
+
+/**
  * The list of problems: filters, one table row per problem and one sheet with every detail of it.
+ * A problem that was found at several places is one row and one sheet, with all its places.
  *
  * Without script (and on paper) this is a document: the table, then all sheets. The page's script
  * turns it into a workbench: the filters work, and on a wide screen one sheet is shown beside the table.
  */
 export class ProblemsSection {
   render(data: ReportData): string {
-    if (data.findings.length === 0) {
+    if (data.problems.length === 0) {
       return `<section id="problems"><h2>Problems</h2><p>Nothing to show.</p></section>`;
     }
     const folderOf = folderNamer(data.findings.map(({ finding }) => finding.location.file));
-    const problems = data.findings.map(
-      (reported, index): Problem => ({
-        position: index + 1,
-        reported,
-        band: bandOf(reported.finding.severity),
-        family: familyOf(reported.finding.group),
-        folder: folderOf(reported.finding.location.file),
-        check: checkOf(reported),
-      }),
+    const placeFor = (reported: ReportedFinding): Place => ({
+      reported,
+      band: bandOf(reported.finding.severity),
+      family: familyOf(reported.finding.group),
+      folder: folderOf(reported.finding.location.file),
+      check: checkOf(reported),
+    });
+    const problems = data.problems.map(
+      ({ finding, otherPlaces }, index): Problem => ({ position: index + 1, lead: placeFor(finding), others: otherPlaces.map(placeFor) }),
     );
 
     return `<section id="problems">
@@ -165,7 +198,7 @@ ${problems.map((problem) => this.renderSheet(problem, data)).join("\n")}
         value: band.cssClass,
         label: band.label,
         cssClass: band.cssClass,
-        count: problems.filter((problem) => problem.band === band).length,
+        count: problems.filter((problem) => placesOf(problem).some((place) => place.band === band)).length,
       })),
     };
     const note: Facet = {
@@ -202,13 +235,21 @@ ${buttons}
       </div>`;
   }
 
-  private renderRow({ position, reported, band, family, folder, check }: Problem): string {
-    const { finding } = reported;
-    return `            <tr data-problem="${position}" data-key="${escapeHtml(reported.identity)}" data-band="${band.cssClass}" data-kind="${finding.kind}" data-family="${escapeHtml(family)}" data-group="${escapeHtml(finding.group)}" data-folder="${escapeHtml(folder)}" data-check="${check.value}">
-              <td class="sev ${band.cssClass}"><strong>${finding.severity}</strong> ${band.label}</td>
-              <td><a href="#problem-${position}">${position}. ${escapeHtml(finding.title)}</a> <span class="mark" hidden></span>${this.renderPlace(placeOf(reported))}</td>
+  private renderRow(problem: Problem): string {
+    const { position, lead, others } = problem;
+    const { finding } = lead.reported;
+    const { check } = lead;
+    const otherPlaces = others.length > 0 ? `<span class="sub">and ${plural(others.length, "other place")}</span>` : "";
+    // With one place, the cell says it already.
+    const unconfirmed = unconfirmedPlacesOf(problem);
+    const unconfirmedPlaces = others.length > 0 && unconfirmed > 0 ? `<span class="sub unverified">${plural(unconfirmed, "place")} not confirmed</span>` : "";
+    const values = (valueOf: (place: Place) => string) => filterValues(problem, valueOf);
+
+    return `            <tr data-problem="${position}" data-key="${escapeHtml(lead.reported.identity)}" data-band="${values((place) => place.band.cssClass)}" data-kind="${values((place) => place.reported.finding.kind)}" data-family="${values((place) => place.family)}" data-group="${values((place) => place.reported.finding.group)}" data-folder="${values((place) => place.folder)}" data-check="${values((place) => place.check.value)}">
+              <td class="sev ${lead.band.cssClass}"><strong>${finding.severity}</strong> ${lead.band.label}</td>
+              <td><a href="#problem-${position}">${position}. ${escapeHtml(finding.title)}</a> <span class="mark" hidden></span>${this.renderPlace(placeOf(lead.reported))}${otherPlaces}</td>
               <td>${escapeHtml(finding.group)}</td>
-              <td${check.value === "unverified" ? ' class="unverified"' : ""}>${check.label}${check.detail ? `<span class="sub">${check.detail}</span>` : ""}</td>
+              <td${check.value === "unverified" ? ' class="unverified"' : ""}>${check.label}${check.detail ? `<span class="sub">${check.detail}</span>` : ""}${unconfirmedPlaces}</td>
             </tr>`;
   }
 
@@ -218,7 +259,75 @@ ${buttons}
     return `<span class="place" title="${escapeHtml(place)}"><span class="dir">${escapeHtml(place.slice(0, fileStart))}</span><span class="file">${escapeHtml(place.slice(fileStart))}</span></span>`;
   }
 
-  private renderSheet({ position, reported, band }: Problem, data: ReportData): string {
+  private renderSheet(problem: Problem, data: ReportData): string {
+    const { position, lead, others } = problem;
+    const { reported, band } = lead;
+    const { finding } = reported;
+    const noteButtons = NOTES.map(
+      ({ value, label }) => `<button type="button" data-note="${value}" aria-pressed="${value === "open"}">${label}</button>`,
+    ).join("");
+    // With one place, the tag of that place says it already.
+    const unconfirmed = unconfirmedPlacesOf(problem);
+    const placeTags =
+      others.length > 0
+        ? `<span class="tag">${plural(others.length + 1, "place")}</span>` +
+          (unconfirmed > 0 ? `<span class="tag unconfirmed">${plural(unconfirmed, "place")} not confirmed</span>` : "")
+        : "";
+
+    return `      <article class="problem ${band.cssClass}" id="problem-${position}" data-key="${escapeHtml(reported.identity)}">
+        <p class="tags">
+          <span class="severity"><strong>${finding.severity}</strong>/10 ${band.label}</span>
+          <span class="tag">${kindLabel(finding.kind).toLowerCase()}</span>
+          <span class="tag">${escapeHtml(finding.group)}</span>
+          ${this.renderCheckTags(reported)}${placeTags}
+        </p>
+        <h3 tabindex="-1">${position}. ${escapeHtml(finding.title)}</h3>
+        ${this.renderUnverifiedWarning(reported)}
+        <div class="note-box js-only" role="group" aria-label="Your note for this problem">
+          <span class="note-label">Your note, kept in this browser</span>
+          ${noteButtons}
+        </div>
+        ${this.renderDetails(reported, data)}
+        ${this.renderOtherPlaces(others, data)}
+      </article>`;
+  }
+
+  /** What the final check said about one place. Shown wherever the place is listed, also on a closed one. */
+  private renderCheckTags({ confidence, status }: ReportedFinding): string {
+    return (confidence ? `<span class="tag">confidence: ${confidence}</span>` : "") + (status === "unverified" ? `<span class="tag unconfirmed">not confirmed</span>` : "");
+  }
+
+  private renderUnverifiedWarning({ status, verifierNote }: ReportedFinding): string {
+    if (status !== "unverified") return "";
+    return `<p class="warning">The final check failed for this problem, so it is not confirmed. ${escapeHtml(verifierNote)}</p>`;
+  }
+
+  /**
+   * The other places of a problem, closed at first: the reader has just read the same problem above.
+   * What differs per place stays visible on the closed line: severity, confidence, and a failed final check.
+   */
+  private renderOtherPlaces(others: Place[], data: ReportData): string {
+    if (others.length === 0) return "";
+    const places = others
+      .map(({ reported, band }) => {
+        const { finding } = reported;
+        return `<details class="other-place ${band.cssClass}">
+          <summary><span class="severity"><strong>${finding.severity}</strong>/10</span><code>${escapeHtml(placeOf(reported))}</code> ${escapeHtml(finding.title)} ${this.renderCheckTags(reported)}</summary>
+          ${this.renderUnverifiedWarning(reported)}
+          ${this.renderDetails(reported, data)}
+        </details>`;
+      })
+      .join("\n        ");
+
+    return `<div class="other-places">
+          <h4>The same problem at ${plural(others.length, "other place")}</h4>
+          <p class="meta">Each place went through the final check on its own and has its own severity and confidence. Open a place to read its details.</p>
+        ${places}
+        </div>`;
+  }
+
+  /** Where one place is, its code, what is wrong there and how to fix it. */
+  private renderDetails(reported: ReportedFinding, data: ReportData): string {
     const { finding } = reported;
     const { className, method } = finding.location;
     const owner = [className, method].filter(Boolean).join(".");
@@ -231,29 +340,7 @@ ${buttons}
       .map((entrypoint) => `<li><code>${escapeHtml(entrypoint.name)}</code> &mdash; ${escapeHtml(entrypoint.file)}:${entrypoint.line}</li>`)
       .join("");
 
-    const unverifiedWarning =
-      reported.status === "unverified"
-        ? `<p class="warning">The final check failed for this problem, so it is not confirmed. ${escapeHtml(reported.verifierNote)}</p>`
-        : "";
-    const confidence = reported.confidence ? `<span class="tag">confidence: ${reported.confidence}</span>` : "";
-    const noteButtons = NOTES.map(
-      ({ value, label }) => `<button type="button" data-note="${value}" aria-pressed="${value === "open"}">${label}</button>`,
-    ).join("");
-
-    return `      <article class="problem ${band.cssClass}" id="problem-${position}" data-key="${escapeHtml(reported.identity)}">
-        <p class="tags">
-          <span class="severity"><strong>${finding.severity}</strong>/10 ${band.label}</span>
-          <span class="tag">${kindLabel(finding.kind).toLowerCase()}</span>
-          <span class="tag">${escapeHtml(finding.group)}</span>
-          ${confidence}
-        </p>
-        <h3 tabindex="-1">${position}. ${escapeHtml(finding.title)}</h3>
-        ${unverifiedWarning}
-        <div class="note-box js-only" role="group" aria-label="Your note for this problem">
-          <span class="note-label">Your note, kept in this browser</span>
-          ${noteButtons}
-        </div>
-        <dl>
+    return `<dl>
           <dt>Where</dt>
           <dd><code>${escapeHtml(placeOf(reported))}</code>${owner ? ` in <code>${escapeHtml(owner)}</code>` : ""}</dd>
           ${reported.code ? this.renderCode(reported.code) : ""}
@@ -270,8 +357,7 @@ ${buttons}
           <dd class="plain"><ul>${entrypointItems}</ul></dd>
           <dt>Identifier</dt>
           <dd><code>${escapeHtml(reported.identity)}</code></dd>
-        </dl>
-      </article>`;
+        </dl>`;
   }
 
   /** The lines are written without line breaks between them: inside <pre> a line break would show as an empty line. */

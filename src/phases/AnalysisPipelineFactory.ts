@@ -12,11 +12,14 @@ import type { EntrypointDetector } from "../discovery/EntrypointDetector";
 import { EntrypointDetectorChain } from "../discovery/EntrypointDetectorChain";
 import { LlmEntrypointDetector } from "../discovery/LlmEntrypointDetector";
 import { RuleBasedEntrypointDetector } from "../discovery/RuleBasedEntrypointDetector";
+import { FindingFileResolver } from "../domain/FindingFileResolver";
 import { FindingIdentifier } from "../domain/FindingIdentifier";
+import { FindingTextSimilarity } from "../domain/FindingTextSimilarity";
 import { LanguageRegistry } from "../languages/LanguageRegistry";
 import type { LlmClient } from "../llm/LlmClient";
 import { Pipeline } from "../pipeline/Pipeline";
 import { HtmlReportRenderer } from "../report/HtmlReportRenderer";
+import { SimilarFindingGrouper } from "../report/SimilarFindingGrouper";
 import type { RunUsageRepository } from "../storage/RunUsageRepository";
 import { CodebaseLoader } from "../workspace/CodebaseLoader";
 import { AnalyzerPhase } from "./AnalyzerPhase";
@@ -55,16 +58,17 @@ export class AnalysisPipelineFactory {
 
   create(strategy: Strategy, reportPath: string): Pipeline<AnalysisRequest, ReportSummary> {
     const { agents, maxContextTokens } = this.config;
+    const similarity = new FindingTextSimilarity();
 
     return Pipeline.startingWith(new LanguageDetectionPhase(new CodebaseLoader(this.languages.supportedLanguages)))
       .then(new EntrypointDiscoveryPhase(this.createEntrypointDetector(strategy)))
       .then(new ContextCollectionPhase(this.createContextCollector(strategy), maxContextTokens))
-      .then(new AnalyzerPhase(new AnalyzerAgent(agents.analyzer, this.llm)))
+      .then(new AnalyzerPhase(new AnalyzerAgent(agents.analyzer, this.llm), new FindingFileResolver()))
       // The critic reviews every analysis as soon as it is ready, while the analyzer still works on the others.
       .thenWithoutWaiting(new CriticPhase(new CriticAgent(agents.critic, this.llm)))
-      .then(new MergerPhase(new FindingIdentifier(this.languages)))
+      .then(new MergerPhase(new FindingIdentifier(this.languages), similarity))
       .then(new VerifierPhase(new VerifierAgent(agents.verifier, this.llm)))
-      .then(new ReportPhase(new HtmlReportRenderer(), reportPath, agents, this.usage));
+      .then(new ReportPhase(new HtmlReportRenderer(), new SimilarFindingGrouper(similarity), reportPath, agents, this.usage));
   }
 
   private createEntrypointDetector(strategy: Strategy): EntrypointDetector {

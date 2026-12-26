@@ -3,7 +3,7 @@ import type { EntrypointContext } from "../domain/EntrypointContext";
 import { findingSchema } from "../domain/Finding";
 import { Agent } from "./Agent";
 import { PromptBuilder } from "./PromptBuilder";
-import { HOW_TO_READ_CODE, HOW_TO_WRITE, SEVERITY_SCALE } from "./sharedInstructions";
+import { CHECKS_IN_CALLERS, HOW_TO_READ_CODE, HOW_TO_WRITE, SEVERITY_SCALE } from "./sharedInstructions";
 
 export const analyzerAnswerSchema = z.object({
   findings: z.array(findingSchema).describe("Every bug and vulnerability found. Empty when the code is sound."),
@@ -40,6 +40,8 @@ ${HOW_TO_READ_CODE}
 - General advice without a concrete flaw (for example "consider adding rate limiting").
 - A flaw twice. Report each flaw once, at the place where the faulty code is.
 An empty list is a good answer when the code is sound. A short list of real problems is worth more than a long list of guesses.
+
+${CHECKS_IN_CALLERS}
 
 ${SEVERITY_SCALE}
 

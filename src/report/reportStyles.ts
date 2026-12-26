@@ -116,6 +116,7 @@ tbody tr:last-child > * { border-bottom: none; }
 .tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
 .severity { color: var(--band); border: 1px solid var(--band); border-radius: 999px; padding: 0 10px; white-space: nowrap; }
 .tag { background: var(--code); color: var(--muted); border-radius: 4px; padding: 0 8px; }
+.tag.unconfirmed { background: none; color: var(--high); border: 1px solid var(--high); }
 .note-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--page); font-size: 14px; }
 .note-label { flex: 1 1 100%; color: var(--muted); font-size: 13px; }
 .note-box button { border: 1px solid var(--control); border-radius: 6px; padding: 2px 10px; background: var(--card); }
@@ -130,6 +131,13 @@ dd .meta { margin: 4px 0 0; font-size: 13px; }
 .code code { display: block; width: max-content; min-width: 100%; padding: 0; background: none; font: inherit; overflow-wrap: normal; white-space: pre; }
 .line { display: block; padding-right: 12px; }
 .line.marked { background: var(--marked); box-shadow: inset 3px 0 0 var(--band); }
+.other-places { margin-top: 16px; padding-top: 4px; border-top: 1px solid var(--line); }
+.other-places h4 { font-size: 16px; margin: 12px 0 0; }
+.other-place { margin-top: 10px; padding-left: 12px; border-left: 4px solid var(--band); }
+.other-place > summary { cursor: pointer; overflow-wrap: anywhere; }
+.other-place > summary .severity, .other-place > summary .tag { font-size: 13px; }
+.other-place > summary .severity { margin-right: 6px; }
+.other-place > summary .tag { margin-left: 6px; white-space: nowrap; }
 .no { display: inline-block; width: 5ch; margin-right: 12px; text-align: right; color: var(--muted); user-select: none; }
 .line.marked .no { color: var(--text); font-weight: 600; }
 
@@ -174,6 +182,8 @@ dd .meta { margin: 4px 0 0; font-size: 13px; }
   .problems { min-width: 0; }
   .place { display: block; white-space: normal; word-break: break-all; }
   .problem, .panel, tr { break-inside: avoid; }
+  /* Paper cannot be clicked: the other places of a problem are printed open. */
+  .other-place::details-content { content-visibility: visible; display: block; }
   h2, h3, dt { break-after: avoid; }
   a { color: inherit; text-decoration: none; }
   .code { overflow: visible; }
