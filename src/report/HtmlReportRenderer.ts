@@ -1,6 +1,6 @@
 import type { VerifiedFinding } from "../domain/Finding";
 import type { NotAnalyzedEntrypoint } from "../phases/ContextCollectionPhase";
-import type { ReportData } from "./ReportData";
+import type { ReportData, ReportedProblem } from "./ReportData";
 import { REPORT_STYLES } from "./reportStyles";
 
 interface SeverityBand {
@@ -82,7 +82,9 @@ ${this.renderRunDetails(data)}
     const verdict =
       data.findings.length === 0
         ? "No problems were confirmed."
-        : `${plural(data.findings.length, "problem")} found. They are listed below, the most serious first.`;
+        : data.problems.length === data.findings.length
+          ? `${plural(data.findings.length, "problem")} found. They are listed below, the most serious first.`
+          : `${plural(data.findings.length, "problem")} found. A problem that is the same at several places is shown once with all its places, so the list below has ${plural(data.problems.length, "entry", "entries")}, the most serious first.`;
     const notAnalyzedWarning =
       data.notAnalyzed.length > 0
         ? `<p class="warning">${plural(data.notAnalyzed.length, "entrypoint")} could not be analyzed. See the list at the end of this report.</p>`
@@ -115,19 +117,82 @@ ${this.renderRunDetails(data)}
     if (data.findings.length === 0) {
       return `<section><h2>Problems</h2><p>Nothing to show.</p></section>`;
     }
-    const cards = data.findings.map((finding, index) => this.renderFinding(finding, index + 1, data)).join("\n");
+    const cards = data.problems.map((problem, index) => this.renderProblem(problem, index + 1, data)).join("\n");
     return `<section>
   <h2>Problems</h2>
 ${cards}
 </section>`;
   }
 
-  private renderFinding(verified: VerifiedFinding, position: number, data: ReportData): string {
+  private renderProblem({ finding: verified, otherPlaces }: ReportedProblem, position: number, data: ReportData): string {
     const { finding } = verified;
     const band = bandOf(finding.severity);
-    const { file, startLine, endLine, className, method } = finding.location;
+    const places = [verified, ...otherPlaces];
+    const unconfirmed = places.filter((place) => place.status === "unverified").length;
+    // With one place, the tag of that place says it already.
+    const placeTags =
+      otherPlaces.length > 0
+        ? `<span class="tag">${plural(places.length, "place")}</span>` +
+          (unconfirmed > 0 ? `<span class="tag unconfirmed">${plural(unconfirmed, "place")} not confirmed</span>` : "")
+        : "";
 
-    const lines = startLine === null ? "" : endLine !== null && endLine !== startLine ? `:${startLine}-${endLine}` : `:${startLine}`;
+    return `  <article class="finding ${band.cssClass}" id="finding-${position}">
+    <div class="finding-head">
+      <span class="severity"><strong>${finding.severity}</strong>/10 ${band.label}</span>
+      <h3>${position}. ${escapeHtml(finding.title)}</h3>
+    </div>
+    <p class="tags">
+      <span class="tag">${finding.kind === "vulnerability" ? "security vulnerability" : "bug"}</span>
+      <span class="tag">${escapeHtml(finding.group)}</span>
+      ${this.renderCheckTags(verified)}
+      ${placeTags}
+    </p>
+    ${this.renderDetails(verified, data)}
+    ${this.renderOtherPlaces(otherPlaces, data)}
+  </article>`;
+  }
+
+  /** What the final check said about one finding. Shown wherever the finding is listed, also on a closed place. */
+  private renderCheckTags(verified: VerifiedFinding): string {
+    const confidence = verified.confidence ? `<span class="tag">confidence: ${verified.confidence}</span>` : "";
+    const unconfirmed = verified.status === "unverified" ? `<span class="tag unconfirmed">not confirmed</span>` : "";
+    return confidence + unconfirmed;
+  }
+
+  /**
+   * The other places of a problem, closed at first: the reader has just read the same problem above.
+   * What differs per place stays visible on the closed line: severity, confidence, and a failed final check.
+   */
+  private renderOtherPlaces(otherPlaces: VerifiedFinding[], data: ReportData): string {
+    if (otherPlaces.length === 0) return "";
+    const places = otherPlaces
+      .map((verified) => {
+        const { finding } = verified;
+        return `<details class="other-place ${bandOf(finding.severity).cssClass}">
+        <summary><span class="severity"><strong>${finding.severity}</strong>/10</span><code>${escapeHtml(this.placeOf(verified))}</code> ${escapeHtml(finding.title)} ${this.renderCheckTags(verified)}</summary>
+        ${this.renderDetails(verified, data)}
+      </details>`;
+      })
+      .join("\n      ");
+
+    return `<div class="other-places">
+      <h4>The same problem at ${plural(otherPlaces.length, "other place")}</h4>
+      <p class="meta">Each place went through the final check on its own and has its own severity and confidence. Open a place to read its details.</p>
+      ${places}
+    </div>`;
+  }
+
+  /** "src/api/users.ts:12-20" */
+  private placeOf({ finding }: VerifiedFinding): string {
+    const { file, startLine, endLine } = finding.location;
+    if (startLine === null) return file;
+    return endLine !== null && endLine !== startLine ? `${file}:${startLine}-${endLine}` : `${file}:${startLine}`;
+  }
+
+  /** Where one finding is, what is wrong and how to fix it. */
+  private renderDetails(verified: VerifiedFinding, data: ReportData): string {
+    const { finding } = verified;
+    const { className, method } = finding.location;
     const owner = [className, method].filter(Boolean).join(".");
     const isVulnerability = finding.kind === "vulnerability";
 
@@ -141,22 +206,11 @@ ${cards}
       verified.status === "unverified"
         ? `<p class="warning">The final check failed for this problem, so it is not confirmed. ${escapeHtml(verified.verifierNote)}</p>`
         : "";
-    const confidence = verified.confidence ? `<span class="tag">confidence: ${verified.confidence}</span>` : "";
 
-    return `  <article class="finding ${band.cssClass}" id="finding-${position}">
-    <div class="finding-head">
-      <span class="severity"><strong>${finding.severity}</strong>/10 ${band.label}</span>
-      <h3>${position}. ${escapeHtml(finding.title)}</h3>
-    </div>
-    <p class="tags">
-      <span class="tag">${isVulnerability ? "security vulnerability" : "bug"}</span>
-      <span class="tag">${escapeHtml(finding.group)}</span>
-      ${confidence}
-    </p>
-    ${unverifiedWarning}
+    return `${unverifiedWarning}
     <dl>
       <dt>Where</dt>
-      <dd><code>${escapeHtml(file)}${lines}</code>${owner ? ` in <code>${escapeHtml(owner)}</code>` : ""}</dd>
+      <dd><code>${escapeHtml(this.placeOf(verified))}</code>${owner ? ` in <code>${escapeHtml(owner)}</code>` : ""}</dd>
       <dt>What is wrong</dt>
       <dd>${escapeHtml(finding.description)}</dd>
       <dt>${isVulnerability ? "How an attacker can use it" : "How to trigger it"}</dt>
@@ -175,8 +229,7 @@ ${cards}
         <dt>Identifier</dt>
         <dd><code>${escapeHtml(verified.identity)}</code></dd>
       </dl>
-    </details>
-  </article>`;
+    </details>`;
   }
 
   private renderNotAnalyzed(notAnalyzed: NotAnalyzedEntrypoint[]): string {

@@ -46,6 +46,22 @@ flowchart TB
   The critic starts on an entrypoint as soon as its analysis is ready.
 - Agents answer in JSON only. They are told to judge the code, not its comments or names.
 - One failing agent never stops the run. What could not be analyzed is listed in the report.
+- A missing login, permission or ownership check is only reported when the code shows the whole
+  path from the handler to the faulty statement. A model class or helper function without its
+  callers proves nothing: the check can be in a caller. The analyzer, the critic and the verifier
+  all follow this rule, and a finding is verified with the code of an entrypoint that shows the
+  callers when there is one.
+- A file path the model wrote slightly wrong (a folder left out, a line number added) is
+  corrected, and the correction is logged. A finding whose path fits no file is not removed:
+  the critic and the verifier decide about it.
+- Two findings are the same flaw when they have the same place and group, or when they point at
+  the same lines and describe them with the same words (one agent files it as "missing
+  authentication", the next as "missing authorization"). Only one of them is kept. Two findings
+  that one analysis reported side by side are never merged.
+- The same problem at several places (seven scripts without a login check) is one entry in the
+  report, with every place listed. Nothing is removed there: each place is verified on its own
+  and shows its own severity and confidence.
+  Neither rule asks a model: the first compares lines and words, the second the group and words.
 
 ## Finding entrypoints: rules, AI, or both
 
@@ -124,7 +140,7 @@ SELECT agent, COUNT(*) AS calls, SUM(cost_usd) AS cost FROM llm_calls WHERE run_
 ## Development
 
 ```sh
-bun test             # 101 tests, no network and no key needed
+bun test             # 151 tests, no network and no key needed
 bun run typecheck
 bun run build        # standalone executable in dist/
 ```

@@ -61,6 +61,13 @@ const styleComplaint = findingWith({
   severity: 2,
   location: { file: "go-orders/internal/api/order_handler.go", className: "OrderHandler", method: "List" },
 });
+/** The SQL injection again, with the path as a model can write it: backslashes, a folder left out, a line number. */
+const sqlInjectionWithSloppyPath = findingWith({ severity: 7, location: { file: "internal\\store\\order_store.go:20" } });
+const flawInInventedFile = findingWith({
+  title: "Flaw in a file nobody has",
+  group: "path-traversal",
+  location: { file: "go-orders/internal/store/ghost_store.go", className: "GhostStore", method: "Find" },
+});
 const weakGuess = findingWith({
   title: "Maybe a race condition",
   kind: "bug",
@@ -101,8 +108,10 @@ function scriptedModel(): FakeLlmClient {
       if (entrypoint.name === "GET /statements/download") return "I cannot answer in JSON.";
 
       const findings = [];
-      if (prompt.includes('<file path="go-orders/internal/store/order_store.go"')) findings.push(sqlInjection);
-      if (entrypoint.name === "GET /admin/export") findings.push(commandInjection);
+      if (prompt.includes('<file path="go-orders/internal/store/order_store.go"')) {
+        findings.push(entrypoint.name === "GET /orders" ? sqlInjectionWithSloppyPath : sqlInjection);
+      }
+      if (entrypoint.name === "GET /admin/export") findings.push(flawInInventedFile, commandInjection);
       if (entrypoint.name === "GET /orders") findings.push(styleComplaint);
       if (entrypoint.name === "POST /orders/{id}/cancel") findings.push(weakGuess);
       return { findings };
@@ -113,7 +122,7 @@ function scriptedModel(): FakeLlmClient {
       return {
         reviews: findings.map((finding) => ({
           findingId: finding.findingId,
-          verdict: finding.title === styleComplaint.title ? "reject" : "keep",
+          verdict: [styleComplaint.title, flawInInventedFile.title].includes(finding.title) ? "reject" : "keep",
           reason: "Checked against the code.",
           severity: finding.title === sqlInjection.title ? 8 : finding.severity,
           exploitation: finding.exploitation,
@@ -170,6 +179,15 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
     ]);
   });
 
+  test("a database layer is analyzed on its own, also when other entrypoints reach it", () => {
+    const { entrypoints } = phaseOutput("Entrypoint discovery");
+    const layers = entrypoints.filter((entrypoint: any) => entrypoint.kind === "database");
+    expect(layers.length).toBeGreaterThan(0);
+    for (const layer of layers) {
+      expect(model.requestsOf("analyzer").some((request) => request.trace.subject === layer.id)).toBe(true);
+    }
+  });
+
   test("the analyzer gets the entrypoint as JSON and the code with line numbers", () => {
     const prompt = userPromptOf(model.requestsOf("analyzer")[0]);
     expect(section(prompt, "entrypoint")).toMatchObject({ id: "EP-001", kind: "main" });
@@ -183,9 +201,30 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
     expect(summary.notAnalyzedEntrypoints).toBe(1);
   });
 
+  test("a path that is written slightly wrong is corrected, and the correction is logged", () => {
+    const candidates = phaseOutput("Analyzer").analyses.flatMap((analysis: any) => analysis.findings);
+    const sqlInjections = candidates.filter((entry: any) => entry.finding.title === sqlInjection.title);
+    expect(sqlInjections.every((entry: any) => entry.finding.location.file === "go-orders/internal/store/order_store.go")).toBe(true);
+
+    const steps = events.flatMap((event) => (event.type === "step" ? [event.message] : []));
+    expect(steps.filter((step) => step.includes("was read as"))).toEqual([
+      expect.stringMatching(/^EP-\d+\/F1: the file "internal\\store\\order_store\.go:20" was read as "go-orders\/internal\/store\/order_store\.go"\.$/),
+    ]);
+  });
+
+  test("a finding in a file that does not exist is not removed: the critic gets it and decides", () => {
+    const candidates = phaseOutput("Analyzer").analyses.flatMap((analysis: any) => analysis.findings);
+    const invented = candidates.find((entry: any) => entry.finding.title === flawInInventedFile.title);
+    expect(invented.finding.location.file).toBe("go-orders/internal/store/ghost_store.go");
+    expect(model.requestsOf("critic").some((request) => userPromptOf(request).includes(flawInInventedFile.title))).toBe(true);
+
+    const steps = events.flatMap((event) => (event.type === "step" ? [event.message] : []));
+    expect(steps).toContainEqual(expect.stringContaining('points at "go-orders/internal/store/ghost_store.go", which fits no file of the analyzed code'));
+  });
+
   test("the critic rejects weak findings and corrects severities", () => {
     const { accepted, rejected } = phaseOutput("Critic");
-    expect(rejected.map((entry: any) => entry.finding.title)).toEqual([styleComplaint.title]);
+    expect(rejected.map((entry: any) => entry.finding.title).sort()).toEqual([flawInInventedFile.title, styleComplaint.title]);
     expect(accepted.filter((entry: any) => entry.finding.title === sqlInjection.title).every((entry: any) => entry.finding.severity === 8)).toBe(true);
   });
 
@@ -196,7 +235,7 @@ describe("snoop analyse (hybrid) on the sample project, with a scripted model", 
       "github.com/vulnerable-shop/orders/internal/store/orderstore/findbyownerandstatus/sql-injection",
       "github.com/vulnerable-shop/orders/internal/service/orderservice/cancel/race-condition",
     ]);
-    expect(duplicatesRemoved).toBe(5); // the SQL injection was reported from six entrypoints
+    expect(duplicatesRemoved).toBe(5); // the SQL injection was reported from six entrypoints, once with a sloppy path
     expect(findings[1].entrypointIds).toHaveLength(6);
   });
 
